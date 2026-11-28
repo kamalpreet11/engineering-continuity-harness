@@ -6,31 +6,31 @@ status: verified
 
 # Writing
 
-Applies to every human-facing text: docs, plans, ADRs, PR descriptions, release notes, marketing copy.
+Applies to every human-facing text: wiki and architecture pages, READMEs, plans, ADRs, PR descriptions, release notes and marketing copy.
 
-## Write like a person
+## The humanizer skill
 
-- Lead with the point. The first sentence says what the reader needs.
-- Short sentences. One idea each. Cut words that don't change the meaning.
-- Concrete over abstract. "Uploads over 50 MB fail" beats "large files may cause issues".
-- Active voice and plain words: "use", not "leverage"; "help", not "facilitate".
-- Say how sure you are once, then stop hedging.
+The rules for prose that reads like a person wrote it live in one place: the **humanizer** skill at `.gourd/skills/humanizer/SKILL.md`, fetched from [blader/humanizer](https://github.com/blader/humanizer) (MIT) when the project was set up. It lists the patterns that make text sound machine-written, strongest first, and how to rewrite them without changing what the text says.
 
-## Patterns to remove
+It's required: wiki and architecture pages are not done until they've been through it. The commit it's pinned at is in `.gourd/manifest.yaml` under `skills`. `.gourd/bin/gourd skills` shows whether upstream has changed, and `.gourd/bin/gourd skills update humanizer` pulls the latest version for you to review and commit.
 
-- **Contrast setups:** "It's not just X, it's Y." Say Y.
-- **Staged openers:** "Let's dive in", "Here's the thing", "In today's world".
-- **One-line closers** that restate the paragraph.
-- **Forced lists of three** when there are two things, or four.
-- **Inflated claims:** "seamless", "robust", "powerful", "game-changing", "cutting-edge".
-- **Stock words:** delve, tapestry, landscape, realm, crucial, pivotal, vibrant, foster, harness (as a verb), unlock.
-- **Dash chains.** Use a full stop or a comma instead of stacking dashes.
-- **Bold labels** at the start of every bullet, unless the list is a reference people scan.
-- **Filler:** "It's worth noting that", "In order to", "At the end of the day".
+| Text | Humanizer |
+| --- | --- |
+| Wiki and architecture pages, READMEs | Always, before handing back (gourd-docs) |
+| Marketing briefs, posts, store listings | Always (gourd-campaign) |
+| Release notes | Always (gourd-release) |
+| ADRs, plans, PR descriptions | When they'll be read outside the team, or when they read stiffly |
+| Code comments, commit messages | No; keep them short and literal |
 
-## Formatting
+After humanizing, check that every fact, command, path, number and name survived. Humanizer changes how a page reads, never what it says.
 
+## House rules
+
+These sit alongside humanizer and are specific to this project's docs:
+
+- Lead with what the reader needs. The first sentence of a page says what it's for.
+- Wiki and architecture pages are in the present tense. Reasons and history go in ADRs.
 - Headings are labels, in sentence case.
-- Use a list when items are parallel and scannable; otherwise write a paragraph.
-- Use a table to compare things across the same attributes.
-- Code, commands, paths and identifiers go in backticks.
+- Use a list when items are parallel and scannable; otherwise write a paragraph. Use a table to compare things across the same attributes.
+- Code, commands, paths and identifiers go in backticks, exactly as typed.
+- Diagrams are Mermaid, one idea per diagram.

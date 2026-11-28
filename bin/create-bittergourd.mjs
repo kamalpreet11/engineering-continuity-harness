@@ -12,7 +12,8 @@ import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createPrompter } from "../src/prompts.mjs";
 import { runWizard, askRemote, askComponentFollowUps } from "../src/wizard.mjs";
-import { generate, VERSION } from "../src/generate.mjs";
+import { generate, mergeExternalSkills, VERSION } from "../src/generate.mjs";
+import { upstreamCommit, sourceFor } from "../catalog/core/bin/lib/external.mjs";
 import { kindLabel } from "../src/skeleton.mjs";
 import { normalize, loadManifest, saveManifest, modulesFor, defaultAppId, COMPONENTS, MANIFEST_PATH } from "../catalog/core/bin/lib/manifest.mjs";
 import { parseYaml } from "../catalog/core/bin/lib/yaml.mjs";
@@ -81,6 +82,7 @@ function summary(say, m) {
   const a = Object.entries(m.analytics);
   say(`  Analytics: ${a.length ? a.map(([k, v]) => `${k} → ${v}`).join(", ") : "none"}`);
   say(`  Agents:    ${m.agents.join(", ")}`);
+  for (const s of m.skills) say(`  Skill:     ${s.name} from ${s.source.replace(/^https:\/\//, "")}${s.required ? " (required)" : ""}`);
   say("");
 }
 
@@ -134,8 +136,15 @@ async function create(opts) {
     const { manifest, errors } = normalize(raw);
     if (errors.length) stop(`The answers have problems:\n  - ${errors.join("\n  - ")}`);
 
+    manifest.skills = mergeExternalSkills(manifest.skills);
     summary(say, manifest);
     if (interactive && !(await p.confirm("Create the project?"))) stop("Nothing was written.");
+
+    // Skills from other repos are fetched during generate; check they're reachable first,
+    // so a network problem stops the wizard before anything is written.
+    for (const s of manifest.skills) {
+      if (!upstreamCommit({ ...s, source: sourceFor(s) })) stop(`Can't reach ${sourceFor(s)} to fetch the ${s.name} skill${s.required ? ", which every project needs" : ""}. Check your network and run again. Nothing was written.`);
+    }
 
     prepareGit(dir, say);
     if (manifest.remote) addRemote(dir, manifest.remote);
@@ -199,6 +208,7 @@ async function add(opts) {
     if (component === "mobile" && !follow.app_id) follow.app_id = defaultAppId(manifest.project.slug);
     const added = modulesFor(component, follow, instance);
     const { manifest: next, errors } = normalize({ ...manifest, modules: [...manifest.modules, ...added] });
+    next.skills = mergeExternalSkills(next.skills);
     if (errors.length) stop(`Can't add ${component}:\n  - ${errors.join("\n  - ")}`);
     next.harness = manifest.harness;
     generate(dir, next, { hooks: true, log: (l) => p.say(`  ${l}`) });

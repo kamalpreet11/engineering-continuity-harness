@@ -36,10 +36,19 @@ function engineeringBlock(manifest) {
   return lines.join("\n");
 }
 
+function docsBlock() {
+  return [
+    "Rules for everything under docs/:",
+    "- Wiki and architecture pages are read by people. Write and update them with the gourd-docs skill.",
+    "- Before handing back, run the humanizer skill (.gourd/skills/humanizer/SKILL.md) over every page you wrote or changed in docs/wiki/ and docs/architecture/, and over README files. Keep every fact, command and path; change only how it reads.",
+    "- ADRs and plans follow .gourd/guides/writing.md; run humanizer on them too when they will be shared outside the team.",
+  ].join("\n");
+}
+
 function marketingBlock() {
   return [
     "Rules for everything under marketing/:",
-    "- Write in the voice described in marketing/brand/voice.md, and follow .gourd/guides/writing.md.",
+    "- Write in the voice described in marketing/brand/voice.md, follow .gourd/guides/writing.md, and run the humanizer skill over every draft before handing it back.",
     "- Use the gourd-campaign skill for campaign briefs and social posts.",
     "- Every campaign link uses the UTM convention in .gourd/guides/marketing.md.",
   ].join("\n");
@@ -73,7 +82,7 @@ function skillNames(root) {
 function skillsIndex(root) {
   const rows = skillNames(root).map((n) => {
     const fm = parseFrontmatter(readText(join(root, ".gourd/skills", n, "SKILL.md"), "")).data;
-    return `| \`${fm.name || n}\` | ${String(fm.description || "").replace(/\|/g, "/")} | .gourd/skills/${n}/SKILL.md |`;
+    return `| \`${fm.name || n}\` | ${String(fm.description || "").trim().replace(/\s*\n\s*/g, " ").replace(/\|/g, "/")} | .gourd/skills/${n}/SKILL.md |`;
   });
   return [
     "# Skills",
@@ -135,7 +144,15 @@ export function sync(root, { check = false, hooks = true } = {}) {
   };
   blockFile("AGENTS.md", agentsBlock());
   blockFile("engineering/AGENTS.md", engineeringBlock(manifest));
+  blockFile("docs/AGENTS.md", docsBlock());
   blockFile("marketing/AGENTS.md", marketingBlock());
+
+  // External skills must be present (they're committed with the project).
+  for (const s of manifest.skills || []) {
+    if (!existsSync(join(root, ".gourd/skills", s.name, "SKILL.md"))) {
+      problems.push(`.gourd/skills/${s.name}: the ${s.name} skill from ${s.source} is missing. Run \`${GOURD_CMD} skills restore\`.`);
+    }
+  }
 
   // Skills index.
   const indexRel = ".gourd/skills/INDEX.md";

@@ -2,12 +2,44 @@
 // module.yaml, answers.yaml and the tracking plan. Zero dependencies on purpose.
 //
 // Supported: block maps, block lists (of scalars or maps), flow lists [a, b],
-// empty {} and [], quoted and plain scalars, numbers, booleans, null, comments.
-// Not supported: anchors, multi-line strings, multiple documents.
+// empty {} and [], quoted and plain scalars, numbers, booleans, null, comments,
+// and block scalars (| and >, with - or + chomping) as map values.
+// Not supported: anchors, multiple documents.
+
+// Block scalars are folded into one double-quoted line before parsing, so the
+// line-based parser below never sees their content (which may hold "#" or ":").
+function foldBlockScalars(text) {
+  const src = text.split(/\r?\n/);
+  const out = [];
+  for (let i = 0; i < src.length; i++) {
+    const m = /^(\s*)((?:- )?(?:"[^"]*"|'[^']*'|[^#:]+?)):\s*([|>])([-+]?)\s*(#.*)?$/.exec(src[i]);
+    if (!m) { out.push(src[i]); continue; }
+    const [, indent, key, style, chomp] = m;
+    const body = [];
+    let j = i + 1;
+    for (; j < src.length; j++) {
+      const l = src[j];
+      if (l.trim() && l.match(/^ */)[0].length <= indent.length) break;
+      body.push(l);
+    }
+    const nonBlank = body.filter((l) => l.trim());
+    const pad = nonBlank.length ? Math.min(...nonBlank.map((l) => l.match(/^ */)[0].length)) : 0;
+    let lines = body.map((l) => l.slice(pad));
+    while (chomp !== "+" && lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    let value = style === "|"
+      ? lines.join("\n")
+      : lines.join("\n").split(/\n\s*\n/).map((para) => para.split("\n").map((x) => x.trim()).join(" ")).join("\n");
+    if (chomp !== "-" && value) value += "\n";
+    out.push(`${indent}${key}: ${JSON.stringify(value)}`);
+    for (let k = i + 1; k < j; k++) out.push(""); // keep line numbers stable
+    i = j - 1;
+  }
+  return out.join("\n");
+}
 
 export function parseYaml(text) {
   const lines = [];
-  text.split(/\r?\n/).forEach((raw, i) => {
+  foldBlockScalars(text).split(/\r?\n/).forEach((raw, i) => {
     const stripped = stripComment(raw);
     if (!stripped.trim()) return;
     if (stripped.trim() === "---") return;
@@ -125,7 +157,9 @@ function parseScalar(s, n) {
 }
 
 function unquote(s) {
-  if (/^".*"$/.test(s)) return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+  if (/^".*"$/.test(s)) {
+    try { return JSON.parse(s); } catch { return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\"); }
+  }
   if (/^'.*'$/.test(s)) return s.slice(1, -1).replace(/''/g, "'");
   return s;
 }
@@ -139,7 +173,8 @@ function needsQuotes(s) {
     /:\s|\s#|:$/.test(s) ||
     /^(true|false|null|~|yes|no|on|off)$/i.test(s) ||
     /^-?\d+(\.\d+)?$/.test(s) ||
-    /\s$/.test(s)
+    /\s$/.test(s) ||
+    /[\n\r\t"\\]/.test(s)
   );
 }
 
@@ -147,7 +182,7 @@ function scalar(v) {
   if (v === null || v === undefined) return "null";
   if (typeof v === "boolean" || typeof v === "number") return String(v);
   const s = String(v);
-  return needsQuotes(s) ? `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"` : s;
+  return needsQuotes(s) ? JSON.stringify(s) : s;
 }
 
 const isPlainList = (a) => a.every((x) => x === null || typeof x !== "object");

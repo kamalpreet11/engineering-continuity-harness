@@ -26,6 +26,7 @@ const ENV = {
 delete ENV.CI;
 delete ENV.GOURD_BASE;
 delete ENV.BITTERGOURD_HOME;
+for (const k of Object.keys(ENV)) if (k.startsWith("BITTERGOURD_SKILL_SOURCE_")) delete ENV[k];
 
 // ---- helpers ----
 
@@ -52,6 +53,23 @@ function bare(name, withCommit = false) {
   }
   return d;
 }
+// A stand-in for github.com/blader/humanizer, so "upstream releases" can be simulated.
+const HUMANIZER_SKILL = (version) => `---\nname: humanizer\ndescription: |\n  Rewrite AI-sounding text so it reads like the writer.\n  Use when editing prose for AI tells.\nlicense: MIT\nmetadata:\n  version: "${version}"\n---\n\n# Humanizer ${version}\n`;
+const UPSTREAM = join(WORK, "humanizer-upstream.git");
+const UPSTREAM_WORK = join(WORK, "humanizer-upstream-work");
+function upstreamRelease(version) {
+  write(join(UPSTREAM_WORK, "SKILL.md"), HUMANIZER_SKILL(version));
+  git(UPSTREAM_WORK, "add", "."); git(UPSTREAM_WORK, "commit", "-qm", `release ${version}`);
+  git(UPSTREAM_WORK, "push", "-q", UPSTREAM, "main");
+  return git(UPSTREAM_WORK, "rev-parse", "HEAD").out.trim();
+}
+sh("git", ["init", "-q", "--bare", "-b", "main", UPSTREAM]);
+mkdirSync(UPSTREAM_WORK); git(UPSTREAM_WORK, "init", "-q", "-b", "main");
+write(join(UPSTREAM_WORK, "LICENSE"), "MIT License\n\nCopyright (c) 2025 Siqi Chen\n");
+write(join(UPSTREAM_WORK, "README.md"), "# Humanizer\n");
+let UPSTREAM_V1 = upstreamRelease("1.0.0");
+ENV.BITTERGOURD_SKILL_SOURCE_HUMANIZER = UPSTREAM;
+
 function answers(dir, obj) { const p = join(dir, "..", `${n}-answers.yaml`); write(p, yaml(obj)); return p; }
 const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
 const failingChecks = (out) => [...out.matchAll(/^\s+FAIL\s+(.+)$/gm)].map((m) => m[1].trim());
@@ -78,6 +96,10 @@ scenario("yaml: manifest round-trips through the writer and parser", () => {
   const back = parseYaml(stringifyYaml(obj));
   check("parse(stringify(x)) equals x", JSON.stringify(back) === JSON.stringify(obj), JSON.stringify(back));
   const tricky = parseYaml("a: 1 # comment\nb: \"has # hash\"\nlist:\n  - x\n  - name: y\n    pii: false\n");
+  const block = parseYaml("description: |\n  Line one: has a colon # and a hash\n  line two\n\n  para\nfolded: >-\n  a\n  b\nafter: 1\n");
+  check("block scalars (| and >-) parse, keeping colons and hashes", block.description === "Line one: has a colon # and a hash\nline two\n\npara\n" && block.folded === "a b" && block.after === 1, JSON.stringify(block));
+  const multi = { text: 'two\nlines with "quotes" and \\ slash' };
+  check("multi-line strings round-trip", parseYaml(stringifyYaml(multi)).text === multi.text, stringifyYaml(multi));
   check("comments, quoted hashes and list-of-maps parse", tricky.a === 1 && tricky.b === "has # hash" && tricky.list[1].pii === false, JSON.stringify(tricky));
 });
 
@@ -105,6 +127,18 @@ scenario("wizard --config: web-only project, no remote, no commit", () => {
   const env = read(join(dir, "engineering/infra/local/.env.example"));
   check("env example has BASE_URL and no DATABASE_URL", env.includes("BASE_URL=") && !env.includes("DATABASE_URL"));
   check("no app code generated", !existsSync(join(dir, "engineering/src/web/package.json")) && !existsSync(join(dir, "package.json")));
+  const hz = join(dir, ".gourd/skills/humanizer");
+  check("humanizer fetched from its repo at setup (SKILL.md and LICENSE only)", read(join(hz, "SKILL.md")) === HUMANIZER_SKILL("1.0.0") && read(join(hz, "LICENSE")).includes("MIT License") && !existsSync(join(hz, "README.md")));
+  const hs = (m.skills || []).find((s) => s.name === "humanizer") || {};
+  check("manifest pins humanizer: source, ref, commit, version, required", hs.source === "https://github.com/blader/humanizer" && hs.ref === "main" && hs.commit === UPSTREAM_V1 && hs.version === "1.0.0" && hs.required === true, JSON.stringify(hs));
+  check("humanizer linked for Claude", isLink(join(dir, ".claude/skills/humanizer")) && read(join(dir, ".claude/skills/humanizer/SKILL.md")).includes("name: humanizer"));
+  const idx = read(join(dir, ".gourd/skills/INDEX.md")).split("\n").find((l) => l.startsWith("| `humanizer`")) || "";
+  check("INDEX.md lists humanizer on one row with its description", idx.includes("Rewrite AI-sounding text so it reads like the writer. Use when editing prose for AI tells."), idx);
+  check("docs/AGENTS.md tells agents to humanize wiki and architecture pages", /humanizer/.test(read(join(dir, "docs/AGENTS.md"))) && read(join(dir, "docs/AGENTS.md")).includes("docs/wiki/"));
+  check("gourd-docs ends with the humanizer step", read(join(dir, ".gourd/skills/gourd-docs/SKILL.md")).includes("Run the **humanizer** skill"));
+  check("writing guide points at humanizer as the rule set", read(join(dir, ".gourd/guides/writing.md")).includes(".gourd/skills/humanizer/SKILL.md"));
+  const doc = gourd(dir, ["doctor"]);
+  check("doctor reports humanizer as current with upstream", /ok\s+skill humanizer: v1\.0\.0 @ \w{7}, current with https:\/\/github\.com\/blader\/humanizer/.test(doc.out), doc.out);
   const v = gourd(dir, ["verify"]);
   check("day-1 gourd verify passes", v.code === 0, v.out);
 });
@@ -125,6 +159,7 @@ scenario("wizard --config: full stack, all agents, empty remote, commit and push
   for (const s of ["gourd-web-nextjs", "gourd-backend-ts", "gourd-mobile-android", "gourd-mobile-ios"]) check(`skill ${s} installed`, existsSync(join(dir, ".gourd/skills", s, "SKILL.md")));
   check("postgres, playwright and maestro guides installed", ["postgres", "playwright", "maestro"].every((g) => existsSync(join(dir, `.gourd/guides/${g}.md`))));
   check("codex skills linked in .agents/skills", isLink(join(dir, ".agents/skills/gourd-task")));
+  check("humanizer linked for all four agents", [".claude", ".agents", ".cursor", ".github"].every((a) => isLink(join(dir, a, "skills/humanizer"))));
   check("cursor rule and skills", existsSync(join(dir, ".cursor/rules/gourd.mdc")) && isLink(join(dir, ".cursor/skills/gourd-task")));
   check("copilot instructions and skills", read(join(dir, ".github/copilot-instructions.md")).includes("AGENTS.md") && isLink(join(dir, ".github/skills/gourd-task")));
   check("store listing and Maestro folders exist", existsSync(join(dir, "marketing/store-listing/README.md")) && existsSync(join(dir, "engineering/e2e/maestro/README.md")));
@@ -337,9 +372,10 @@ scenario("re-run: upgrade, add, drift repair, user content preserved", () => {
   check("postgres guide installed with it", existsSync(join(dir, ".gourd/guides/postgres.md")));
 
   unlinkSync(join(dir, ".claude/skills/gourd-task"));
+  unlinkSync(join(dir, ".claude/skills/humanizer"));
   write(join(dir, "AGENTS.md"), read(join(dir, "AGENTS.md")).replace("Before any task", "Whenever"));
   r = gourd(dir, ["sync", "--check"]);
-  check("sync --check reports a missing link and an edited block", r.code === 1 && r.out.includes("gourd-task") && r.out.includes("AGENTS.md"), r.out);
+  check("sync --check reports a missing link and an edited block", r.code === 1 && r.out.includes("gourd-task") && r.out.includes("humanizer") && r.out.includes("AGENTS.md"), r.out);
   const v = gourd(dir, ["verify"]);
   check("verify fails on drift", v.code === 1 && failingChecks(v.out).includes("wiring"), v.out);
   r = gourd(dir, ["sync"]);
@@ -385,6 +421,7 @@ scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run",
 
   const clone = join(WORK, "ci-clone");
   sh("git", ["clone", "-q", "-b", "feat/health", remote, clone]);
+  check("humanizer is committed with the project (no submodule needed)", existsSync(join(clone, ".gourd/skills/humanizer/SKILL.md")) && !existsSync(join(clone, ".gitmodules")));
   check("skill links survive a clone", isLink(join(clone, ".claude/skills/gourd-task")) && existsSync(join(clone, ".agents/skills/gourd-task/SKILL.md")));
   let v = gourd(clone, ["verify"]);
   check("a fresh clone flags that hooks aren't on yet", v.code === 1 && v.out.includes("core.hooksPath"), v.out);
@@ -402,6 +439,72 @@ scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run",
   check("CI fails when a test breaks", v.code === 1 && failingChecks(v.out).includes("backend test"), v.out);
   const wf = read(join(dir, ".github/workflows/gourd.yml"));
   check("workflow runs gourd verify with the PR base", wf.includes(".gourd/bin/gourd verify") && wf.includes("GOURD_BASE"));
+});
+
+scenario("humanizer: linked to its repo, required, updated from upstream", () => {
+  let found = [];
+  const walk = (d) => { for (const f of sh("find", [d, "-name", "SKILL.md"]).out.trim().split("\n").filter(Boolean)) found.push(f); };
+  walk(join(REPO, "catalog"));
+  check("the Bittergourd package ships no copy of humanizer", !found.some((f) => read(f).includes("name: humanizer")) && read(join(REPO, "catalog/external-skills.yaml")).includes("https://github.com/blader/humanizer"));
+
+  const dir = fresh("humanizer");
+  create([dir, "--config", answers(dir, { project: { name: "Docs App" }, components: ["web"], agents: ["claude", "codex"], skills: [], commit: true })]);
+  check("an empty skills list in the answers still installs humanizer (required)", existsSync(join(dir, ".gourd/skills/humanizer/SKILL.md")));
+  let r = gourd(dir, ["skills"]);
+  check("gourd skills: up to date", r.code === 0 && r.out.includes("humanizer") && r.out.includes("up to date"), r.out);
+
+  const v2 = upstreamRelease("1.1.0");
+  r = gourd(dir, ["skills"]);
+  check("after an upstream release, gourd skills reports the update", r.out.includes(`update available → ${v2.slice(0, 7)}`), r.out);
+  r = gourd(dir, ["doctor"]);
+  check("doctor warns about the update", r.out.includes("update available") && r.out.includes("gourd skills update humanizer"), r.out);
+  check("upgrade alone doesn't change the pinned skill", create(["upgrade"], { cwd: dir }).code === 0 && read(join(dir, ".gourd/skills/humanizer/SKILL.md")).includes("1.0.0"));
+
+  git(dir, "switch", "-qc", "chore/skills");
+  r = gourd(dir, ["skills", "update", "humanizer"]);
+  check("gourd skills update pulls the new version", r.code === 0 && read(join(dir, ".gourd/skills/humanizer/SKILL.md")) === HUMANIZER_SKILL("1.1.0"), r.out);
+  const hs = manifest(dir).skills.find((s) => s.name === "humanizer");
+  check("manifest now pins the new commit and version", hs.commit === v2 && hs.version === "1.1.0", JSON.stringify(hs));
+  const changed = git(dir, "status", "--porcelain").out;
+  check("the update is a reviewable diff of the skill and the manifest", changed.includes(".gourd/skills/humanizer/SKILL.md") && changed.includes(".gourd/manifest.yaml"), changed);
+  check("verify passes after the update", gourd(dir, ["verify"]).code === 0);
+  git(dir, "add", "-A");
+  check("the user can commit it on the branch", git(dir, "commit", "-qm", "chore(skills): update humanizer").code === 0);
+  check("a second update is a no-op", gourd(dir, ["skills", "update"]).out.includes("already current"));
+
+  write(join(dir, ".gourd/skills/humanizer/SKILL.md"), "edited by hand");
+  r = gourd(dir, ["skills", "restore", "humanizer"]);
+  check("gourd skills restore puts back the pinned commit", r.code === 0 && read(join(dir, ".gourd/skills/humanizer/SKILL.md")) === HUMANIZER_SKILL("1.1.0"), r.out);
+  rmSync(join(dir, ".gourd/skills/humanizer"), { recursive: true });
+  const v = gourd(dir, ["verify"]);
+  check("verify fails when humanizer is missing, and says how to fix it", v.code === 1 && failingChecks(v.out).includes("wiring") && v.out.includes("skills restore"), v.out);
+  gourd(dir, ["skills", "restore"]);
+  check("restore brings it back and verify passes", gourd(dir, ["verify"]).code === 0);
+
+  const extra = join(WORK, "brand-voice.git");
+  sh("git", ["init", "-q", "--bare", "-b", "main", extra]);
+  const ew = join(WORK, "brand-voice-work"); mkdirSync(ew); git(ew, "init", "-q", "-b", "main");
+  write(join(ew, "skills/brand-voice/SKILL.md"), "---\nname: brand-voice\ndescription: \"Use when writing marketing copy.\"\n---\n\n# Brand voice\n");
+  git(ew, "add", "."); git(ew, "commit", "-qm", "init"); git(ew, "push", "-q", extra, "main");
+  const d2 = fresh("extra-skill");
+  r = create([d2, "--config", answers(d2, { project: { name: "Extra" }, components: ["web"], skills: [{ name: "brand-voice", source: extra, path: "skills/brand-voice", files: ["SKILL.md"] }] })]);
+  check("answers can add more skills from other repos (with a subfolder path)", r.code === 0 && existsSync(join(d2, ".gourd/skills/brand-voice/SKILL.md")) && isLink(join(d2, ".claude/skills/brand-voice")) && existsSync(join(d2, ".gourd/skills/humanizer/SKILL.md")), r.out);
+
+  const d3 = fresh("upstream-down");
+  r = create([d3, "--config", answers(d3, { project: { name: "Offline" }, components: ["web"] })], { env: { BITTERGOURD_SKILL_SOURCE_HUMANIZER: join(WORK, "gone.git") } });
+  check("if humanizer's repo can't be reached, the wizard stops and writes nothing", r.code === 1 && r.out.includes("humanizer") && !existsSync(join(d3, ".gourd")) && !existsSync(join(d3, ".git")), r.out);
+});
+
+scenario("humanizer: real fetch from github.com/blader/humanizer", () => {
+  const live = sh("git", ["ls-remote", "https://github.com/blader/humanizer", "main"], { env: { GIT_TERMINAL_PROMPT: "0" } });
+  if (live.code !== 0) { check("skipped: github.com not reachable from this machine", true); return; }
+  const head = live.out.split(/\s+/)[0];
+  const dir = fresh("humanizer-live");
+  const env = { ...ENV }; delete env.BITTERGOURD_SKILL_SOURCE_HUMANIZER;
+  const r = spawnSync(process.execPath, [CLI, dir, "--config", answers(dir, { project: { name: "Live" }, components: ["web"] })], { encoding: "utf8", env });
+  check("wizard fetches the real humanizer", r.status === 0 && read(join(dir, ".gourd/skills/humanizer/SKILL.md")).includes("name: humanizer"), `${r.stdout}${r.stderr}`);
+  check("pinned at upstream main's current commit", manifest(dir).skills[0].commit === head);
+  check("its MIT license comes with it", read(join(dir, ".gourd/skills/humanizer/LICENSE")).includes("MIT License"));
 });
 
 // ============ report ============

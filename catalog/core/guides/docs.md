@@ -26,4 +26,4 @@ Use Mermaid in fenced blocks (```` ```mermaid ````). Keep one idea per diagram a
 
 `gourd docs-check` fails a change that touches module code without touching `docs/wiki`, `docs/architecture` or `docs/adr`, unless the plan's frontmatter says `docs: not-affected`.
 
-Writing rules for every page: `.gourd/guides/writing.md`.
+Writing rules for every page: `.gourd/guides/writing.md`. Every wiki and architecture page you write or change goes through the humanizer skill (`.gourd/skills/humanizer/SKILL.md`) before you hand it back.

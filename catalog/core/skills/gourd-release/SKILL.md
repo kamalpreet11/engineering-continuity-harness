@@ -20,7 +20,7 @@ Trunk-based: releases are tags on `main`. A release branch exists only for a hot
 
 ## Release notes
 
-Generate from Conventional Commits since the last tag for that surface (`git log <last-tag>..HEAD -- engineering/src/<module>`), grouped by feat, fix and breaking changes. Write them for users, using `.gourd/guides/writing.md`.
+Generate from Conventional Commits since the last tag for that surface (`git log <last-tag>..HEAD -- engineering/src/<module>`), grouped by feat, fix and breaking changes. Write them for users, using `.gourd/guides/writing.md`, and run the **humanizer** skill over them before publishing.
 
 ## Hotfix
 

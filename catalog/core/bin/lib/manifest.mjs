@@ -128,6 +128,14 @@ export function normalize(raw) {
 
   const remote = src.remote || null;
 
+  const skills = [];
+  for (const s of src.skills || []) {
+    if (!s?.name || !/^[a-z0-9][a-z0-9-]*$/.test(s.name)) { errors.push(`skills: each entry needs a lowercase name (got ${JSON.stringify(s?.name)})`); continue; }
+    if (!s.source) { errors.push(`skills.${s.name}: source (a git URL) is required`); continue; }
+    if (s.name.startsWith("gourd-")) { errors.push(`skills.${s.name}: the gourd- prefix is reserved for Bittergourd's own skills`); continue; }
+    skills.push({ name: s.name, source: s.source, ref: s.ref || "main", ...(s.path ? { path: s.path } : {}), files: s.files || ["SKILL.md", "LICENSE"], ...(s.required ? { required: true } : {}), ...(s.commit ? { commit: s.commit } : {}), ...(s.version ? { version: s.version } : {}) });
+  }
+
   return {
     errors,
     manifest: {
@@ -137,6 +145,7 @@ export function normalize(raw) {
       hosting,
       analytics,
       agents,
+      skills,
       envs: ENVS,
     },
   };

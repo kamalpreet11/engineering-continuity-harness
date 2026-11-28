@@ -7,7 +7,11 @@ mkdir acme-notes && cd acme-notes
 npx create-bittergourd
 ```
 
-You answer a few questions (name, git remote, web / backend / mobile and their stacks, hosting, analytics, which coding agents you use). Bittergourd then writes the folder structure and a `.gourd/` folder full of instructions: the process as skills, the best practices for each stack you picked as guides, and gates that enforce the rules that matter. It installs nothing and generates no app code. Your coding agent creates the code later, following the instructions.
+You answer a few questions (name, git remote, web / backend / mobile and their stacks, hosting, analytics, which coding agents you use). Bittergourd then writes the folder structure and a `.gourd/` folder full of instructions: the process as skills, the best practices for each stack you picked as guides, and gates that enforce the rules that matter. It installs no dependencies and generates no app code. Your coding agent creates the code later, following the instructions.
+
+## Humanizer
+
+Wiki and architecture pages are for people, so every project gets the [humanizer](https://github.com/blader/humanizer) skill, and the docs skills run it before any page is called done. Bittergourd doesn't copy humanizer: the wizard fetches it from its repo at setup, commits it into the project at `.gourd/skills/humanizer/`, and pins the commit in `.gourd/manifest.yaml`. When humanizer changes upstream, `gourd skills` and `gourd doctor` say so, and `gourd skills update` pulls the new version as a diff for you to review and commit.
 
 Bitter gourd flattens the blood-sugar curve; Bittergourd flattens the learning curve. Branches, plans, tests first and current docs are the bitter part, and the harness makes them the default.
 
@@ -60,6 +64,7 @@ Every task follows the same loop, written down in the `gourd-task` skill and enf
 | `.gourd/bin/gourd add <web\|backend\|mobile> [name]` | Add a module, asking only its questions |
 | `.gourd/bin/gourd remote <url>` | Add an empty remote as origin |
 | `.gourd/bin/gourd upgrade` | Refresh managed files; your docs and `skills/local/` stay |
+| `.gourd/bin/gourd skills [update\|restore] [name]` | Skills from other repos: check upstream, pull the latest, or put back the pinned commit |
 
 An answers file looks like this:
 
@@ -92,10 +97,11 @@ push: true                     # push it to origin/main
 | `catalog/core/` | What every project gets: the `gourd` CLI and its libraries, hooks, core skills, guides, templates |
 | `catalog/modules/<kind>/` | One folder per module kind: `module.yaml`, `guide.md`, `skill/SKILL.md` |
 | `catalog/e2e/`, `catalog/providers/`, `catalog/guides/` | End-to-end suites, the Caddy hosting provider, shared guides |
+| `catalog/external-skills.yaml` | Skills fetched from their own repos at setup (humanizer) |
 | `test/simulate.mjs` | End-to-end simulation of the whole tool |
 | `docs/` | Plans, decisions and architecture for Bittergourd itself |
 
-Requirements: Node 18+ and git. There are no npm dependencies, at build time or run time.
+Requirements: Node 18+ and git, and network access to GitHub during setup (for humanizer). There are no npm dependencies, at build time or run time.
 
 ## Simulation
 
@@ -103,7 +109,7 @@ Requirements: Node 18+ and git. There are no npm dependencies, at build time or 
 npm test
 ```
 
-Runs every scenario in throwaway folders with local bare repos as remotes: scripted and piped wizard runs, every refusal (non-empty folder, repo with history, non-empty or unreachable remote, bad answers), the git hooks, the Claude guard, a full agent task loop from red to green, upgrade and `add` on an existing project, drift repair, and a fresh clone run the way CI runs it.
+Runs every scenario in throwaway folders with local bare repos as remotes: scripted and piped wizard runs, every refusal (non-empty folder, repo with history, non-empty or unreachable remote, bad answers), the git hooks, the Claude guard, a full agent task loop from red to green, upgrade and `add` on an existing project, drift repair, a fresh clone run the way CI runs it, humanizer updates from a stand-in upstream repo, and one real fetch from github.com/blader/humanizer (skipped when offline).
 
 ## Status
 

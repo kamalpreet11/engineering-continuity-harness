@@ -2,13 +2,13 @@
 
 As of Nov 28, 2026. Live, editable version: https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr (if the two differ, the live doc wins). The Nov 28 changes below are in this copy only until the live doc is updated.
 
-Code: v0.1.0 is on branch `feat/bittergourd` of `kamalpreet11/engineering-continuity-harness`, replacing the old continuity-harness. `npm test` runs the end-to-end simulation (9 scenarios, 121 checks).
+Code: v0.1.0 is on branch `feat/bittergourd` of `kamalpreet11/engineering-continuity-harness`, replacing the old continuity-harness. `npm test` runs the end-to-end simulation (11 scenarios, 153 checks).
 
 ## Overview
 
 Bittergourd is a terminal wizard that turns an empty folder into a project that is production-ready on day 1 and set up for AI-assisted coding. You run `npx create-bittergourd`, answer a few questions, and get a repo with environments, docs, CI gates and agent guidance already wired together.
 
-Bittergourd fetches nothing and generates no app code. The answers decide the folder layout and which best-practice guides and skills go into `.gourd/`. The coding agent creates each module's code later, following those instructions.
+Bittergourd generates no app code and installs no dependencies. The answers decide the folder layout and which best-practice guides and skills go into `.gourd/`. The coding agent creates each module's code later, following those instructions. The one thing the wizard fetches is skills that live in their own repos, starting with humanizer.
 
 It is for two groups: people who are not deeply technical and want a solid foundation without knowing every best practice, and professionals who want their projects ready for coding agents from the first commit.
 
@@ -48,6 +48,7 @@ Most of the shape is decided. Release and landing are still proposals. Each sect
 | Landing mechanics | Proposed | PR with "Rebase and merge" so CI gates main |
 | Release process | Proposed | Tags on main, release branch only for hotfixes |
 | Wizard language | Proposed | Zero-dependency Node ES modules (built in v0.1; confirm) |
+| Human-readable docs | Decided | The humanizer skill (github.com/blader/humanizer) is required in every project; wiki and architecture pages go through it |
 
 ## Bootstrap
 
@@ -188,7 +189,13 @@ The harness ships its process as skills in the open SKILL.md format, which Claud
 
 **Ownership.** `gourd upgrade` replaces the managed `gourd-*` skills. `.gourd/skills/local/` belongs to the user and is never touched; its skills are linked for each agent too. The manifest records the harness version, so `gourd doctor` can flag stale guidance.
 
-**Writing rules.** The humanizer-style rules live in Bittergourd's own `gourd-docs` skill and `guides/writing.md`, rather than depending on a third-party skill.
+**Humanizer (required).** Wiki and architecture pages are written for people, so they must not read like a machine wrote them. Every project gets the [humanizer](https://github.com/blader/humanizer) skill, linked to its repo rather than copied into Bittergourd:
+
+- The wizard fetches it at setup into `.gourd/skills/humanizer/` (its `SKILL.md` and `LICENSE`) and pins the commit in the manifest under `skills`. The files are committed with the project, so clones, CI and every agent have it.
+- `gourd skills` shows whether upstream has new commits, and so does `gourd doctor`. `gourd skills update` pulls them in as a diff the user reviews and commits. `gourd skills restore` puts back the pinned commit.
+- `gourd-docs` ends by running humanizer over every wiki and architecture page it touched, and `docs/AGENTS.md` says the same to any agent working in `docs/`. Marketing copy and release notes go through it too.
+- `gourd verify` fails if the skill is missing. No gate can prove a page was humanized; the skill instructions carry that part.
+- The same mechanism takes other skills from other repos: list them under `skills:` in the answers file. `catalog/external-skills.yaml` holds the required ones.
 
 ## Modules and providers
 
@@ -375,7 +382,8 @@ The proposal is trunk-based releases with tags on `main`, plus a release branch 
 
 These need an answer before the phase that depends on them starts.
 
-- [ ] **Wizard language.** v0.1 is zero-dependency Node ES modules with line-based prompts (no `@clack/prompts`), so the tool fetches nothing. Confirm, or pick a Go binary.
+- [ ] **Wizard language.** v0.1 is zero-dependency Node ES modules with line-based prompts (no `@clack/prompts`). Confirm, or pick a Go binary.
+- [ ] **Automatic skill updates.** Today an update is pulled with `gourd skills update`. A scheduled CI job could open a PR whenever humanizer changes upstream.
 - [ ] **Short command and folder.** Confirm `gourd` and `.gourd/` (used in v0.1).
 - [x] **Web framework.** Both are offered; the wizard asks.
 - [ ] **Landing and release.** Confirm PR rebase-merge, tags on `main` and lazy release branches. Needed for phase 7.
@@ -423,7 +431,7 @@ Ten phases, each ending in something that works end to end. Web and backend come
 ### Phase 4: Skills and adapters — mostly done
 
 - [x] `gourd-task`, `gourd-plan`, `gourd-tdd`, `gourd-e2e`, `gourd-docs`, `gourd-adr`, `gourd-land`, plus release, module, analytics, campaign and hosting skills
-- [x] `guides/writing.md` with the humanizer-style rules
+- [x] Humanizer fetched from its repo at setup, pinned, required, and run by `gourd-docs`; `gourd skills` to check and update
 - [x] Adapters for Claude Code, Codex, Cursor and Copilot, plus `gourd sync`
 - [ ] **Done when** a real agent finishes a sample task by following the whole loop (the simulation scripts the loop's steps; no live agent has run it yet)
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { existsSync, readdirSync } from "node:fs";
 import { readText } from "./fsutil.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
+import { upstreamCommit, sourceFor } from "./external.mjs";
 import { sync } from "./sync.mjs";
 import { isRepo } from "./git.mjs";
 
@@ -69,6 +70,16 @@ export function doctor(root, manifest) {
       if (age > STALE_DAYS) add("warn", `guide ${name}`, `last verified ${fm.last_verified} (${age} days ago); run \`gourd upgrade\``);
       else if (fm.status && fm.status !== "verified") add("info", `guide ${name}`, `status: ${fm.status}`);
     }
+  }
+
+  // Skills from other repos: present, and current with upstream?
+  for (const skill of manifest.skills || []) {
+    const pinned = String(skill.commit || "").slice(0, 7);
+    if (!existsSync(join(root, ".gourd/skills", skill.name, "SKILL.md"))) { add("fail", `skill ${skill.name}`, "missing; run gourd skills restore"); continue; }
+    const head = upstreamCommit({ ...skill, source: sourceFor(skill) }, 8000);
+    if (!head) add("warn", `skill ${skill.name}`, `${pinned}; can't reach ${skill.source} to check for updates`);
+    else if (head !== skill.commit) add("warn", `skill ${skill.name}`, `update available (${pinned} → ${head.slice(0, 7)}); run gourd skills update ${skill.name}`);
+    else add("ok", `skill ${skill.name}`, `${skill.version ? `v${skill.version} ` : ""}@ ${pinned}, current with ${skill.source}`);
   }
 
   add("info", "harness", `bittergourd ${manifest.harness?.version || "unknown"}`);

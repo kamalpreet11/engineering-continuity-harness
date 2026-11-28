@@ -8,9 +8,37 @@ import { copyTree, writeManaged, writeIfMissing, removeDir } from "../catalog/co
 import { saveManifest, suitesFor } from "../catalog/core/bin/lib/manifest.mjs";
 import { sync } from "../catalog/core/bin/lib/sync.mjs";
 import * as t from "./skeleton.mjs";
+import { parseYaml } from "../catalog/core/bin/lib/yaml.mjs";
+import { fetchSkill, sourceFor } from "../catalog/core/bin/lib/external.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const CATALOG = join(HERE, "../catalog");
+// External skills every project gets (catalog/external-skills.yaml).
+export function defaultExternalSkills() {
+  return parseYaml(readFileSync(join(CATALOG, "external-skills.yaml"), "utf8")).skills.map(({ why, ...s }) => s);
+}
+
+// Merge the user's extra skills with the required ones; required can't be dropped.
+export function mergeExternalSkills(existing = []) {
+  const out = [...existing];
+  for (const d of defaultExternalSkills()) if (!out.some((s) => s.name === d.name)) out.push(d);
+  return out;
+}
+
+// Fetch every external skill the project doesn't have yet into .gourd/skills/,
+// recording the commit in the manifest entry. Throws if a required one fails.
+export function installExternalSkills(root, manifest, log = () => {}) {
+  for (const skill of manifest.skills || []) {
+    const dest = join(root, ".gourd/skills", skill.name);
+    if (existsSync(join(dest, "SKILL.md")) && skill.commit) continue;
+    const source = sourceFor(skill);
+    const { commit, version } = fetchSkill({ ...skill, source }, dest, { commit: skill.commit });
+    skill.commit = commit;
+    if (version) skill.version = version;
+    log(`fetched: ${skill.name} ${version ? `v${version} ` : ""}from ${skill.source} @ ${commit.slice(0, 7)}`);
+  }
+}
+
 export const VERSION = JSON.parse(readFileSync(join(HERE, "../package.json"), "utf8")).version;
 
 // Which managed skills a manifest gets. Core skills, plus one per module kind
@@ -62,6 +90,8 @@ export function generate(root, manifest, { hooks = false, log = () => {} } = {})
   const once = (rel, content, mode) => report(join(root, rel), writeIfMissing(join(root, rel), content, mode));
 
   manifest.harness = { name: "bittergourd", version: VERSION };
+  manifest.skills = mergeExternalSkills(manifest.skills);
+  installExternalSkills(root, manifest, log);
   saveManifest(root, manifest);
 
   // Engine.

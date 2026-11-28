@@ -23,13 +23,15 @@ flowchart LR
 | Generator | Copies the wanted skills, guides, module kinds and providers; writes starting files once; removes managed skills no longer wanted | `src/generate.mjs`, `src/skeleton.mjs` |
 | Sync | Managed blocks in AGENTS.md and area pointers, per-agent adapters and skill links, the skills index, `core.hooksPath` | `catalog/core/bin/lib/sync.mjs` |
 | Gates | Plan, docs freshness and lint, tracking plan, wiring | `catalog/core/bin/lib/checks.mjs` |
-| `gourd` CLI | verify, doctor, sync, remote, guard, commit-msg; forwards add and upgrade to the package | `catalog/core/bin/gourd.mjs` |
+| External skills | Fetch skills from their own repos (humanizer), pin the commit, check upstream, update and restore | `catalog/core/bin/lib/external.mjs`, `catalog/external-skills.yaml` |
+| `gourd` CLI | verify, doctor, sync, skills, remote, guard, commit-msg; forwards add and upgrade to the package | `catalog/core/bin/gourd.mjs` |
 
 ## Ownership of generated files
 
 - **Managed:** everything in `.gourd/` except `skills/local/`, plus `.github/workflows/gourd.yml`. Rewritten on every `upgrade`, `add` and `sync`.
 - **Managed blocks:** the `<!-- gourd:begin -->` to `<!-- gourd:end -->` section of `AGENTS.md`, `CLAUDE.md`, `engineering/AGENTS.md`, `marketing/AGENTS.md` and `.github/copilot-instructions.md`. Text outside the markers belongs to the user.
 - **Merged:** `.claude/settings.json` gets the guard hook and two permission rules added; other keys and hooks are kept. Invalid JSON is reported and left alone.
+- **Fetched:** `.gourd/skills/<name>/` for each entry under `skills` in the manifest. Written at setup and by `gourd skills update` or `restore`; `upgrade` leaves them alone.
 - **User-owned:** everything else (docs, READMEs, env examples, marketing files), written only if missing.
 
 ## Module kinds
@@ -40,3 +42,4 @@ A module kind is a folder in `catalog/modules/<kind>/` with `module.yaml` (where
 
 - [0001. Ship instructions, not code](../adr/0001-ship-instructions-not-code.md)
 - [0002. Zero-dependency Node](../adr/0002-zero-dependency-node.md)
+- [0003. Link humanizer from its repo](../adr/0003-link-humanizer-from-its-repo.md)

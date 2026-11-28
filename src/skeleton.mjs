@@ -165,6 +165,8 @@ export function wikiGettingStarted(m) {
 
 Work never happens on \`main\`. Each task gets a branch (\`feat/<slug>\`), a plan in \`docs/plans/\`, tests before code, and doc updates before it lands. A coding agent follows this loop on its own through \`AGENTS.md\`; you review and commit.
 
+Pages in \`docs/wiki/\` and \`docs/architecture/\` are for people. The agent runs them through the humanizer skill (\`.gourd/skills/humanizer/\`) before handing back, so they read like a person wrote them. \`.gourd/bin/gourd skills\` shows whether humanizer has a newer version upstream.
+
 ## Where things are
 
 - Code: \`engineering/src/\` (${m.modules.map((x) => x.name).join(", ")})

@@ -1,0 +1,10 @@
+# Skills that live in their own repos. The wizard fetches each one into the
+# project's .gourd/skills/<name>/ at setup and pins the commit in the manifest;
+# `gourd skills update` pulls newer commits. Required skills can't be removed.
+skills:
+  - name: humanizer
+    source: https://github.com/blader/humanizer
+    ref: main
+    files: [SKILL.md, LICENSE]
+    required: true
+    why: Wiki, architecture and marketing text must read like a person wrote it

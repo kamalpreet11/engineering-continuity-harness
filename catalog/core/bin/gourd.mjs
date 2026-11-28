@@ -14,6 +14,8 @@ import { planCheck, docsCheck, analyticsCheck, changedFiles } from "./lib/checks
 import { doctor } from "./lib/doctor.mjs";
 import { git, currentBranch, repoRoot, probeRemote, remoteHint, MAIN_BRANCHES } from "./lib/git.mjs";
 import { checkCommitMessage } from "./lib/commit.mjs";
+import { fetchSkill, upstreamCommit, sourceFor } from "./lib/external.mjs";
+import { saveManifest } from "./lib/manifest.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../..");
@@ -138,6 +140,40 @@ function remote(url) {
   console.log(`origin -> ${url}`);
 }
 
+// Skills that live in other repos: list, update to upstream, restore the pinned commit.
+function skills(sub = "status", name) {
+  const manifest = manifestOrDie();
+  const list = (manifest.skills || []).filter((s) => !name || s.name === name);
+  if (name && !list.length) die(`no external skill named ${name} in the manifest`);
+  if (sub === "status" || sub === "list") {
+    if (!list.length) console.log("  no skills from other repos");
+    for (const s of list) {
+      const head = upstreamCommit({ ...s, source: sourceFor(s) });
+      const pinned = String(s.commit || "").slice(0, 7);
+      const state = !head ? "can't reach upstream" : head === s.commit ? "up to date" : `update available → ${head.slice(0, 7)}`;
+      console.log(`  ${s.name}  ${s.version ? `v${s.version} ` : ""}@ ${pinned}  ${s.source} (${s.ref})  ${state}`);
+    }
+    return;
+  }
+  if (sub !== "update" && sub !== "restore") die("usage: gourd skills [status|update|restore] [name]");
+  let changed = 0;
+  for (const s of list) {
+    const before = s.commit;
+    try {
+      const r = fetchSkill({ ...s, source: sourceFor(s) }, join(ROOT, ".gourd/skills", s.name), sub === "restore" ? { commit: s.commit } : {});
+      s.commit = r.commit;
+      if (r.version) s.version = r.version; else delete s.version;
+      if (before !== r.commit) changed++;
+      console.log(`  ${s.name}: ${before === r.commit ? `${sub === "restore" ? "restored" : "already current"} @ ${r.commit.slice(0, 7)}` : `${String(before).slice(0, 7)} → ${r.commit.slice(0, 7)}${r.version ? ` (v${r.version})` : ""}`}`);
+    } catch (e) {
+      die(`${s.name}: ${e.message}`);
+    }
+  }
+  saveManifest(ROOT, manifest);
+  sync(ROOT);
+  if (changed) console.log(`\nReview with \`git diff .gourd\`, then commit (on a branch): chore(skills): update ${list.map((s) => s.name).join(", ")}`);
+}
+
 // add / upgrade need the catalog, which lives in the create-bittergourd package.
 function forward(sub) {
   const manifest = manifestOrDie();
@@ -159,6 +195,9 @@ const HELP = `gourd: Bittergourd harness CLI
   remote <url>        add an empty remote as origin
   add <component> [name]   add web, backend or mobile (asks only its questions)
   upgrade             refresh managed skills, guides and gates
+  skills [status]     skills from other repos (humanizer, ...) and whether upstream has changed
+  skills update [name]    pull the latest commit of those skills
+  skills restore [name]   put back the pinned commit (undo local edits)
   commit-msg <file>   conventional-commit check (used by the git hook)
   guard <agent>       agent hook: block edits on main
 `;
@@ -181,6 +220,7 @@ switch (cmd) {
     process.exit(problems.length ? 1 : 0);
   }
   case "remote": remote(args[0]); break;
+  case "skills": skills(args[0], args[1]); break;
   case "add": case "upgrade": forward(cmd); break;
   case "commit-msg": {
     const raw = readText(args[0], "");
