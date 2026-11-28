@@ -1,0 +1,10 @@
+kind: web-react-vite
+component: web
+# The module has code once this file exists in its folder.
+detect: package.json
+commands:
+  build: npm run build
+  test: npm test
+envs: [local, staging, production]
+guide: guides/web-react-vite.md
+skill: gourd-web-react-vite

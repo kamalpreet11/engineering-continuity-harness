@@ -1,0 +1,6 @@
+suite: playwright
+component: web
+detect: playwright.config.ts
+commands:
+  run: npx playwright test
+  smoke: npx playwright test --grep @smoke

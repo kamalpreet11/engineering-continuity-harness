@@ -1,0 +1,9 @@
+kind: backend-ts
+component: backend
+detect: package.json
+commands:
+  build: npm run build
+  test: npm test
+envs: [local, staging, production]
+guide: guides/backend-ts.md
+skill: gourd-backend-ts

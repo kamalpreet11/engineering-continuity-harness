@@ -1,0 +1,9 @@
+kind: mobile-ios
+component: mobile
+detect: project.yml
+commands:
+  build: xcodegen generate && xcodebuild -scheme Local -destination 'generic/platform=iOS Simulator' -quiet build
+  test: xcodegen generate && xcodebuild -scheme Local -destination "platform=iOS Simulator,name=${IOS_SIMULATOR:-iPhone 16}" -quiet test
+envs: [local, staging, production]
+guide: guides/mobile-ios.md
+skill: gourd-mobile-ios

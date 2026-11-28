@@ -1,0 +1,9 @@
+kind: mobile-kmp
+component: mobile
+detect: settings.gradle.kts
+commands:
+  build: ./gradlew :composeApp:assembleLocalDebug
+  test: ./gradlew allTests
+envs: [local, staging, production]
+guide: guides/mobile-kmp.md
+skill: gourd-mobile-kmp

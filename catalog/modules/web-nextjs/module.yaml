@@ -1,0 +1,9 @@
+kind: web-nextjs
+component: web
+detect: package.json
+commands:
+  build: npm run build
+  test: npm test
+envs: [local, staging, production]
+guide: guides/web-nextjs.md
+skill: gourd-web-nextjs

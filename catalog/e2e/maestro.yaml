@@ -1,0 +1,7 @@
+suite: maestro
+component: mobile
+# Maestro workspace config; flows sit next to it.
+detect: config.yaml
+commands:
+  run: maestro test . -e API_URL="${API_URL:-http://10.0.2.2:3000}"
+  smoke: maestro test . --include-tags smoke -e API_URL="${API_URL:-http://10.0.2.2:3000}"

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Bittergourd: block direct pushes to main, then run the fast gates.
+# git passes "<local ref> <local sha> <remote ref> <remote sha>" lines on stdin.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main|refs/heads/master)
+      echo "Bittergourd: pushing straight to ${remote_ref#refs/heads/} is blocked. Push your branch and open a PR (see the gourd-land skill)." >&2
+      exit 1
+      ;;
+  esac
+done
+exec node "$(dirname "$0")/../bin/gourd.mjs" verify --fast

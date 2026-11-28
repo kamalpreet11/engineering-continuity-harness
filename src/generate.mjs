@@ -1,0 +1,140 @@
+// Writes a project from a manifest: the .gourd/ harness (managed, rewritten on
+// every run) and the starting folders and docs (user-owned, written once).
+
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { copyTree, writeManaged, writeIfMissing, removeDir } from "../catalog/core/bin/lib/fsutil.mjs";
+import { saveManifest, suitesFor } from "../catalog/core/bin/lib/manifest.mjs";
+import { sync } from "../catalog/core/bin/lib/sync.mjs";
+import * as t from "./skeleton.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const CATALOG = join(HERE, "../catalog");
+export const VERSION = JSON.parse(readFileSync(join(HERE, "../package.json"), "utf8")).version;
+
+// Which managed skills a manifest gets. Core skills, plus one per module kind
+// and provider. Anything named gourd-* that isn't wanted is removed on sync.
+export function wantedSkills(manifest) {
+  const comps = new Set(manifest.modules.map((m) => m.component));
+  const skills = ["gourd-task", "gourd-plan", "gourd-tdd", "gourd-docs", "gourd-adr", "gourd-land", "gourd-release", "gourd-module", "gourd-analytics", "gourd-campaign"];
+  if (comps.has("web") || comps.has("mobile")) skills.push("gourd-e2e");
+  for (const kind of new Set(manifest.modules.map((m) => m.kind))) skills.push(`gourd-${kind}`);
+  skills.push(`gourd-hosting-${manifest.hosting}`);
+  return skills.sort();
+}
+
+export function wantedGuides(manifest) {
+  const guides = ["writing", "testing", "git", "docs", "analytics", "marketing"];
+  for (const kind of new Set(manifest.modules.map((m) => m.kind))) guides.push(kind);
+  for (const s of suitesFor(manifest)) guides.push(s.name);
+  if (manifest.modules.some((m) => m.database === "postgres")) guides.push("postgres");
+  guides.push(`hosting-${manifest.hosting}`);
+  return guides;
+}
+
+function catalogPath(...p) {
+  return join(CATALOG, ...p);
+}
+
+function skillSource(name) {
+  if (name.startsWith("gourd-hosting-")) return catalogPath("providers/hosting", name.slice("gourd-hosting-".length), "skill");
+  const core = catalogPath("core/skills", name);
+  if (existsSync(core)) return core;
+  return catalogPath("modules", name.slice("gourd-".length), "skill");
+}
+
+function guideSource(name) {
+  for (const p of [
+    catalogPath("core/guides", `${name}.md`),
+    catalogPath("modules", name, "guide.md"),
+    catalogPath("e2e", `${name}.md`),
+    catalogPath("guides", `${name}.md`),
+  ]) if (existsSync(p)) return p;
+  if (name.startsWith("hosting-")) return catalogPath("providers/hosting", name.slice(8), "guide.md");
+  return null;
+}
+
+export function generate(root, manifest, { hooks = false, log = () => {} } = {}) {
+  const missing = [];
+  const report = (path, result) => { if (result !== "unchanged" && result !== "kept") log(`${result}: ${path.slice(root.length + 1)}`); };
+  const managed = (rel, content, mode) => report(join(root, rel), writeManaged(join(root, rel), content, mode));
+  const once = (rel, content, mode) => report(join(root, rel), writeIfMissing(join(root, rel), content, mode));
+
+  manifest.harness = { name: "bittergourd", version: VERSION };
+  saveManifest(root, manifest);
+
+  // Engine.
+  copyTree(catalogPath("core/bin"), join(root, ".gourd/bin"), report);
+  for (const f of ["gourd", "gourd.mjs"]) managed(`.gourd/bin/${f}`, readFileSync(catalogPath("core/bin", f), "utf8"), 0o755);
+  copyTree(catalogPath("core/hooks"), join(root, ".gourd/hooks"), report, { executable: true });
+  copyTree(catalogPath("core/templates"), join(root, ".gourd/templates"), report);
+  managed(".gourd/README.md", t.gourdReadme());
+
+  // Skills: copy wanted, drop managed ones no longer wanted, never touch local/.
+  const skills = wantedSkills(manifest);
+  for (const name of skills) {
+    const src = skillSource(name);
+    if (!existsSync(join(src, "SKILL.md"))) { missing.push(`skill ${name}`); continue; }
+    copyTree(src, join(root, ".gourd/skills", name), report);
+  }
+  const skillsDir = join(root, ".gourd/skills");
+  for (const name of readdirSync(skillsDir)) {
+    if (name.startsWith("gourd-") && !skills.includes(name) && statSync(join(skillsDir, name)).isDirectory()) {
+      removeDir(join(skillsDir, name));
+      log(`removed: .gourd/skills/${name}`);
+    }
+  }
+  once(".gourd/skills/local/README.md", t.localSkillsReadme());
+
+  // Guides.
+  for (const name of wantedGuides(manifest)) {
+    const src = guideSource(name);
+    if (!src) { missing.push(`guide ${name}`); continue; }
+    managed(`.gourd/guides/${name}.md`, readFileSync(src, "utf8"));
+  }
+
+  // Module kinds, E2E suites, providers.
+  for (const kind of new Set(manifest.modules.map((m) => m.kind))) {
+    const src = catalogPath("modules", kind, "module.yaml");
+    if (!existsSync(src)) { missing.push(`module kind ${kind}`); continue; }
+    managed(`.gourd/modules/${kind}/module.yaml`, readFileSync(src, "utf8"));
+  }
+  for (const s of suitesFor(manifest)) managed(`.gourd/e2e/${s.name}.yaml`, readFileSync(catalogPath("e2e", `${s.name}.yaml`), "utf8"));
+  managed(`.gourd/providers/hosting/${manifest.hosting}/provider.yaml`, readFileSync(catalogPath("providers/hosting", manifest.hosting, "provider.yaml"), "utf8"));
+  managed(".gourd/providers/analytics/destinations.yaml", t.analyticsDestinations(manifest));
+
+  // CI is a gate, so it is managed too.
+  managed(".github/workflows/gourd.yml", t.ciWorkflow());
+
+  // User-owned starting files.
+  once("README.md", t.rootReadme(manifest));
+  once(".gitignore", t.gitignore(manifest));
+  once("docs/plans/README.md", t.plansReadme());
+  once("docs/adr/0001-record-architecture-decisions.md", t.adr0001());
+  once("docs/adr/0002-initial-stack.md", t.adr0002(manifest));
+  once("docs/architecture/overview.md", t.architecture(manifest));
+  once("docs/wiki/getting-started.md", t.wikiGettingStarted(manifest));
+  once("docs/wiki/environments.md", t.wikiEnvironments(manifest));
+  once("docs/wiki/running-tests.md", t.wikiRunningTests(manifest));
+  once("docs/analytics/events.yaml", t.trackingPlan(manifest));
+
+  for (const m of manifest.modules) once(`${m.path}/README.md`, t.moduleReadme(m));
+  for (const s of suitesFor(manifest)) once(`${s.path}/README.md`, t.suiteReadme(s));
+  for (const env of manifest.envs) {
+    once(`engineering/infra/${env}/README.md`, t.infraReadme(env, manifest));
+    once(`engineering/infra/${env}/.env.example`, t.envExample(env, manifest));
+  }
+
+  once("marketing/brand/voice.md", t.brandVoice(manifest));
+  once("marketing/brand/README.md", t.brandReadme());
+  once("marketing/social/README.md", t.socialReadme());
+  once("marketing/campaigns/README.md", t.campaignsReadme());
+  if (manifest.modules.some((m) => m.component === "mobile")) once("marketing/store-listing/README.md", t.storeListingReadme());
+
+  const { problems, changes } = sync(root, { hooks });
+  changes.forEach((c) => log(c));
+  if (missing.length) throw new Error(`catalog is missing: ${missing.join(", ")}`);
+  return { problems };
+}
+

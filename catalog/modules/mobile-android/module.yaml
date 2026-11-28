@@ -1,0 +1,9 @@
+kind: mobile-android
+component: mobile
+detect: settings.gradle.kts
+commands:
+  build: ./gradlew assembleLocalDebug
+  test: ./gradlew testLocalDebugUnitTest
+envs: [local, staging, production]
+guide: guides/mobile-android.md
+skill: gourd-mobile-android

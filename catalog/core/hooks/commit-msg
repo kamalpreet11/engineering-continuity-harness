@@ -1,0 +1,3 @@
+#!/bin/sh
+# Bittergourd: commit messages follow Conventional Commits.
+exec node "$(dirname "$0")/../bin/gourd.mjs" commit-msg "$1"

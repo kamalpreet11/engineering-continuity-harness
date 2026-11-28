@@ -1,161 +1,110 @@
-# Engineering Continuity Harness
+# Bittergourd
 
-A coding-agent-agnostic harness that keeps agents like Claude, Cursor, Codex, and Antigravity disciplined, and keeps a project's history and knowledge readable by humans over time.
-
-You install it once and then work normally. The agent plans before it codes, documents as it goes, and stays off main — automatically, because hooks enforce the rules rather than relying on the agent to remember. You are not meant to run harness commands or follow a checklist; that is the agent's job.
-
-It solves three problems:
-
-1. **No memory of why.** Every change starts as a plan that captures intent. Once a plan is resolved it locks forever, so the history of decisions can't be quietly rewritten.
-2. **Docs that rot.** Concepts, decisions, and specs describe how things are *now*. No "we used to do it this way" narration piling up.
-3. **Agents that drift.** Hooks block the rule violations instead of trusting the agent to remember.
-
-## How it's structured
-
-Two halves, kept physically separate:
-
-- **`.harness/`** — the engine. Rules, instructions, templates, tooling, and the per-agent integrations. The same in every project. You don't put project knowledge here.
-- **`docs/`** — the output. Your project's plans, concepts, decisions, and specs, as readable HTML. The engine writes and protects it.
-
-Each agent also gets a thin integration folder (`.claude/`, `.cursor/`, `.codex/`, `.agents/`) plus an instructions file. These hold a pointer back into `.harness/` and the hook wiring, nothing else.
+Bittergourd is a terminal wizard that turns an empty folder into a project that is production-ready on day 1 and set up for AI-assisted coding.
 
 ```
-.harness/           the engine
-  rules/RULES.md    the critical rules every agent must follow
-  instructions/     planning, knowledge, git, writing-style
-  templates/        HTML shells for new docs
-  bin/              the index generator, shared guard logic, and per-tool hooks
-  integrations/     the per-agent pointer + hook files the installer copies
-docs/               your knowledge (generated + authored)
-  index.html        master hub: browse everything, with search
-  plans/            PLAN-<name>.html + the plan navigator
-  concepts/         how the project works (current state only)
-  decisions/        committed architecture decisions
-  specs/            patterns the project follows
+mkdir acme-notes && cd acme-notes
+npx create-bittergourd
 ```
 
-## What it enforces
+You answer a few questions (name, git remote, web / backend / mobile and their stacks, hosting, analytics, which coding agents you use). Bittergourd then writes the folder structure and a `.gourd/` folder full of instructions: the process as skills, the best practices for each stack you picked as guides, and gates that enforce the rules that matter. It installs nothing and generates no app code. Your coding agent creates the code later, following the instructions.
 
-The rules are one shared library. Each agent's hooks call into it, so every tool enforces the same thing:
+Bitter gourd flattens the blood-sugar curve; Bittergourd flattens the learning curve. Branches, plans, tests first and current docs are the bitter part, and the harness makes them the default.
 
-- **Plan first.** No project code changes without an active plan on a matching `plan/<name>` branch.
-- **Plans lock once resolved.** A plan marked implemented, abandoned, or superseded can never be edited again, and resolving one must carry its date, its reason, or its replacement link.
-- **A finished plan accounts for what it taught the project.** A plan can't be marked implemented until its `knowledge:` field names the concepts, decisions, and specs the work produced — files that must actually exist — or says `none` with a reason in plain English. This is what keeps `docs/concepts`, `docs/decisions`, and `docs/specs` filling up as the software gets built instead of staying empty.
-- **A replaced decision is locked.** Once a newer decision supersedes it, the old one is read-only.
-- **Indexes are generated.** `docs/index.html` and `docs/plans/index.html` rebuild themselves and can't be hand-edited.
-- **Never work on main.** No commits or merges on the main branch. Work lands on main by rebase, then a release tag.
-
-The full list is in [`.harness/rules/RULES.md`](.harness/rules/RULES.md).
-
-## Supported agents
-
-`init` takes one or more agents. Each one gets its native instructions file and its native blocking hooks.
-
-| Agent | Instructions file | Hooks config | Status |
-|---|---|---|---|
-| `claude` | `CLAUDE.md` (auto-loaded at the project root) | `.claude/settings.json` | **Verified** |
-| `cursor` | `.cursor/rules/continuity-harness.mdc` | `.cursor/hooks.json` | Wired from docs, **untested** |
-| `codex` | `AGENTS.md` | `.codex/hooks.json` | Wired from docs, **untested** |
-| `antigravity` | `.agents/rules/continuity-harness.md` + `AGENTS.md` | `.agents/hooks.json` | Wired from docs, **untested** |
-
-**Be honest with yourself about "untested."** Claude is the only agent these hooks have actually run against. The other three are built to each tool's documented hook schema, but those schemas weren't all verifiable (some docs are JavaScript-rendered). The shared *rule logic* is the same verified code; only each tool's payload parsing and deny format are unproven. The hook scripts say so at the top, and the installer prints it. Confirm the block actually fires the first time you use one — and if a payload field is named differently than the docs claimed, the fix is a one-line change in `.harness/bin/lib/payload.mjs`.
-
-## Requirements
-
-- **Node 18+** — already present if you run any of these agents.
-- **git** — the harness is branch- and history-aware.
-
-## Install locally (no npm account needed)
-
-There is no published npm package yet. Until there is, install straight from this local clone.
-
-### 1. Get this repo
+## What a project gets
 
 ```
-git clone https://github.com/SkylonTech/engineering-continuity-harness.git
+AGENTS.md, CLAUDE.md          thin pointers into .gourd/
+.gourd/
+  manifest.yaml               your answers: the single source of truth
+  skills/                     gourd-task, gourd-plan, gourd-tdd, gourd-docs, ... and one per stack
+  guides/                     writing, testing, git, docs, analytics, and one per stack
+  templates/                  plan, ADR, wiki page, architecture, campaign brief
+  modules/  e2e/  providers/  how each module builds and tests; hosting and analytics contracts
+  bin/gourd                   the harness CLI (verify, docs-check, doctor, sync, add, ...)
+  hooks/                      git hooks: no commits on main, conventional commits, gates before push
+.github/workflows/gourd.yml   CI runs the same gates
+docs/{plans,adr,architecture,wiki,analytics}
+engineering/src/<module>/     one empty folder per module, with a README
+engineering/e2e/{playwright,maestro}/
+engineering/infra/{local,staging,production}/
+marketing/{brand,social,campaigns,store-listing}/
 ```
 
-### 2. (Optional) put the command on your PATH
+Only the stacks you pick are installed: a web-only project gets no mobile skills, guides or folders. Skills are linked into each selected agent's own folder (`.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`).
 
-`npm link` uses a local symlink — no account, no publish:
+## How work happens afterwards
 
-```
-cd engineering-continuity-harness
-npm link
-```
+Every task follows the same loop, written down in the `gourd-task` skill and enforced where it matters:
 
-Now `continuity-harness` works anywhere. Without this step, replace `continuity-harness` below with `node /path/to/engineering-continuity-harness/bin/cli.mjs`.
+1. On a branch, never on `main` (pre-commit hook; Claude Code also blocks edits on `main`).
+2. A plan in `docs/plans/<slug>.md` (`gourd verify` fails without one once code changes).
+3. Tests first, confirmed red, then code until `gourd verify` is green.
+4. Wiki and architecture updated to the current state (`gourd docs-check`), an ADR for significant decisions, the tracking plan for new events (`gourd analytics-check`).
+5. The agent suggests a commit message; the person commits.
+6. Land through a PR with rebase-and-merge.
 
-### 3. Install into your project
+`gourd verify` skips a module until its code exists, so a fresh project is green on day 1.
 
-From your project root, name the agent(s) you use:
+## Commands
 
-```
-cd /path/to/your-project
-continuity-harness init claude
-```
+| Command | Does |
+| --- | --- |
+| `npx create-bittergourd [dir]` | Run the wizard in an empty folder |
+| `npx create-bittergourd [dir] --config answers.yaml` | Replay answers without prompts |
+| `.gourd/bin/gourd verify [--fast]` | Build and test every module, plus all gates |
+| `.gourd/bin/gourd docs-check` | Docs changed with the code; present tense; valid Mermaid |
+| `.gourd/bin/gourd analytics-check` | Tracking plan valid; every tracked event listed; no PII |
+| `.gourd/bin/gourd doctor` | Tools on this machine, wiring in this repo, stale guides |
+| `.gourd/bin/gourd sync [--check]` | Re-apply AGENTS.md, adapters, skill links, hooks |
+| `.gourd/bin/gourd add <web\|backend\|mobile> [name]` | Add a module, asking only its questions |
+| `.gourd/bin/gourd remote <url>` | Add an empty remote as origin |
+| `.gourd/bin/gourd upgrade` | Refresh managed files; your docs and `skills/local/` stay |
 
-Wire several at once if you switch tools:
+An answers file looks like this:
 
-```
-continuity-harness init claude cursor codex
-```
-
-This copies `.harness/` into your project, creates the empty `docs/` directories, wires each named agent's instructions file and hooks config, records what it installed in `.continuity-harness.json`, and builds the starter index pages. It never overwrites a file you own: it **merges** its own hooks and permission tiers into your existing `CLAUDE.md`, `AGENTS.md`, or agent config and leaves everything else — your own settings and anything another tool installed — exactly as it found them. A config file that is not valid JSON is backed up to `*.bak` and skipped rather than clobbered. The git `commit-msg` check is appended into whatever hooks directory git already uses, alongside any hook already there.
-
-### 4. Restart the agent in your project
-
-Hooks load when a session starts. Open a fresh session so the rules get injected and the guards become active.
-
-**That is the last setup step.** From here you do not run harness commands and you do not babysit the agent. You just talk to it normally.
-
-## Update the engine later
-
-Refresh the engine and re-apply your agents' wiring without touching your docs:
-
-```
-continuity-harness update          # re-wires whatever you installed before
-continuity-harness update cursor   # also add a new agent later
-```
-
-`update` re-copies only `.harness/` and re-merges the agent integration files. Your `docs/` — plans, concepts, decisions, specs — are never touched. It is idempotent: a config that already has the current wiring is reported as `unchanged` and left byte-for-byte alone; only genuinely new wiring is merged in.
-
-Remove the wiring later without losing the engine or your docs:
-
-```
-continuity-harness uninstall claude   # or name no agent to remove all recorded ones
-```
-
-`uninstall` strips only the harness's own hooks, permission entries, instruction blocks, and the `commit-msg` check, leaving your own settings and any other tool's wiring intact. If some tool ever strips the harness out from under you, the next agent session restores it automatically.
-
-## Day-to-day use
-
-You give the agent a task in plain language, like normal. The harness makes the agent do the rest on its own:
-
-- It writes a plan to `docs/plans/PLAN-<name>.html` and opens a `plan/<name>` branch **before** writing code — and if it tries to skip that, the hook blocks the edit until a plan exists.
-- It keeps `docs/` current as it works. The index pages rebuild themselves.
-- It stays off main. Commits and merges on main are blocked outright.
-- When work is done it marks the plan `implemented`, rebases onto main, and asks you whether to tag a release.
-
-**Your only manual steps:**
-
-- **Review and commit.** The agent does not auto-commit by design — it stops and asks you to review, so a human always sees the change before it lands.
-- **Decide releases.** When the agent asks "is this a release?", you answer and pick the version bump.
-- **Browse** by opening `docs/index.html` whenever you want to see how the project evolved.
-
-That is the whole point: you make the decisions, the agent does the bookkeeping. Details for the curious are in [`.harness/instructions/`](.harness/instructions).
-
-## Once npm is set up (later)
-
-Publishing this repo as a package enables the one-line install for anyone:
-
-```
-npx continuity-harness init claude
-npx continuity-harness update
+```yaml
+project:
+  name: Acme Notes
+remote: git@github.com:acme/notes.git
+components: [web, backend, mobile]
+web:
+  framework: react-vite        # or nextjs
+backend:
+  database: postgres           # or none
+mobile:
+  approach: kmp                # or native
+  platforms: [android, ios]
+  app_id: com.acme.notes
+analytics:
+  product_events: posthog      # or later
+agents: [claude, codex]
+commit: true                   # create the scaffold commit
+push: true                     # push it to origin/main
 ```
 
-It also works straight from GitHub without a publish, once this repo is pushed:
+## This repository
+
+| Path | What it is |
+| --- | --- |
+| `bin/create-bittergourd.mjs` | The wizard: preflight, folder and git checks, questions, generate, day-1 verify, scaffold commit |
+| `src/` | Prompts, questions, the generator and the text of the starting files |
+| `catalog/core/` | What every project gets: the `gourd` CLI and its libraries, hooks, core skills, guides, templates |
+| `catalog/modules/<kind>/` | One folder per module kind: `module.yaml`, `guide.md`, `skill/SKILL.md` |
+| `catalog/e2e/`, `catalog/providers/`, `catalog/guides/` | End-to-end suites, the Caddy hosting provider, shared guides |
+| `test/simulate.mjs` | End-to-end simulation of the whole tool |
+| `docs/` | Plans, decisions and architecture for Bittergourd itself |
+
+Requirements: Node 18+ and git. There are no npm dependencies, at build time or run time.
+
+## Simulation
 
 ```
-npx github:SkylonTech/engineering-continuity-harness init claude
+npm test
 ```
+
+Runs every scenario in throwaway folders with local bare repos as remotes: scripted and piped wizard runs, every refusal (non-empty folder, repo with history, non-empty or unreachable remote, bad answers), the git hooks, the Claude guard, a full agent task loop from red to green, upgrade and `add` on an existing project, drift repair, and a fresh clone run the way CI runs it.
+
+## Status
+
+v0.1.0 covers phases 0 to 2 of the build spec, plus the skills, guides and adapters of phase 4, reshaped so that Bittergourd ships instructions rather than generated code. Not built yet: `gourd up`, `gourd e2e mobile` (emulator boot and teardown), CI path filters per module, Mermaid CLI validation in CI, deploy automation, branch protection beyond the one `gh` call, and the per-stack research pass (stack guides are marked `status: draft` until then).

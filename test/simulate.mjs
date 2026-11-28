@@ -1,0 +1,421 @@
+#!/usr/bin/env node
+// End-to-end simulation of Bittergourd. Every scenario runs the real CLI in a
+// throwaway folder and checks the result: the wizard (scripted and piped), the
+// refusals, the gates, a full agent task loop, re-runs, `add`, drift repair and
+// a CI-style fresh clone. No network: remotes are local bare repos.
+//
+//   node test/simulate.mjs            run everything
+//   node test/simulate.mjs loop       run scenarios whose name contains "loop"
+
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, unlinkSync, appendFileSync, rmSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { parseYaml, stringifyYaml } from "../catalog/core/bin/lib/yaml.mjs";
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI = join(REPO, "bin/create-bittergourd.mjs");
+const WORK = mkdtempSync(join(tmpdir(), "bittergourd-sim-"));
+const ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "Sim User", GIT_AUTHOR_EMAIL: "sim@example.com",
+  GIT_COMMITTER_NAME: "Sim User", GIT_COMMITTER_EMAIL: "sim@example.com",
+  GIT_CONFIG_NOSYSTEM: "1", NO_COLOR: "1",
+};
+delete ENV.CI;
+delete ENV.GOURD_BASE;
+delete ENV.BITTERGOURD_HOME;
+
+// ---- helpers ----
+
+function sh(cmd, args, { cwd, input, env } = {}) {
+  const r = spawnSync(cmd, args, { cwd, input, encoding: "utf8", env: { ...ENV, ...env } });
+  return { code: r.status, out: `${r.stdout || ""}${r.stderr || ""}` };
+}
+const create = (args, opts) => sh(process.execPath, [CLI, ...args], opts);
+const gourd = (dir, args, opts = {}) => sh(process.execPath, [join(dir, ".gourd/bin/gourd.mjs"), ...args], { cwd: dir, ...opts });
+const git = (dir, ...args) => sh("git", args, { cwd: dir });
+const read = (p) => readFileSync(p, "utf8");
+const write = (p, s) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, s); };
+const yaml = (obj) => stringifyYaml(obj);
+const manifest = (dir) => parseYaml(read(join(dir, ".gourd/manifest.yaml")));
+let n = 0;
+const fresh = (name) => { const d = join(WORK, `${String(++n).padStart(2, "0")}-${name}`); mkdirSync(d); return d; };
+function bare(name, withCommit = false) {
+  const d = join(WORK, `${name}.git`);
+  sh("git", ["init", "-q", "--bare", "-b", "main", d]);
+  if (withCommit) {
+    const w = fresh(`${name}-seed`);
+    git(w, "init", "-q", "-b", "main"); write(join(w, "x.txt"), "x"); git(w, "add", "."); git(w, "commit", "-qm", "init");
+    git(w, "push", "-q", d, "main");
+  }
+  return d;
+}
+function answers(dir, obj) { const p = join(dir, "..", `${n}-answers.yaml`); write(p, yaml(obj)); return p; }
+const isLink = (p) => { try { return lstatSync(p).isSymbolicLink(); } catch { return false; } };
+const failingChecks = (out) => [...out.matchAll(/^\s+FAIL\s+(.+)$/gm)].map((m) => m[1].trim());
+
+// ---- reporting ----
+
+const results = [];
+let current;
+function scenario(name, fn) {
+  const filter = process.argv[2];
+  if (filter && !name.includes(filter)) return;
+  current = { name, checks: [] };
+  results.push(current);
+  try { fn(); } catch (e) { current.checks.push({ ok: false, what: `crashed: ${e.stack}` }); }
+}
+function check(what, ok, detail = "") {
+  current.checks.push({ ok: !!ok, what, detail: ok ? "" : detail });
+}
+
+// ============ scenarios ============
+
+scenario("yaml: manifest round-trips through the writer and parser", () => {
+  const obj = { project: { name: "Acme: Notes", slug: "acme-notes" }, remote: null, modules: [{ name: "web", path: "engineering/src/web", platforms: ["android", "ios"] }], analytics: {}, flag: true, n: 3, quoted: "yes", empty: [] };
+  const back = parseYaml(stringifyYaml(obj));
+  check("parse(stringify(x)) equals x", JSON.stringify(back) === JSON.stringify(obj), JSON.stringify(back));
+  const tricky = parseYaml("a: 1 # comment\nb: \"has # hash\"\nlist:\n  - x\n  - name: y\n    pii: false\n");
+  check("comments, quoted hashes and list-of-maps parse", tricky.a === 1 && tricky.b === "has # hash" && tricky.list[1].pii === false, JSON.stringify(tricky));
+});
+
+scenario("wizard --config: web-only project, no remote, no commit", () => {
+  const dir = fresh("web-only");
+  const r = create([dir, "--config", answers(dir, { project: { name: "Acme Notes" }, components: ["web"], web: { framework: "react-vite" }, agents: ["claude"] })]);
+  check("exits 0", r.code === 0, r.out);
+  const m = manifest(dir);
+  check("manifest has one web-react-vite module", m.modules.length === 1 && m.modules[0].kind === "web-react-vite", JSON.stringify(m.modules));
+  check("slug derived from the name", m.project.slug === "acme-notes");
+  check("harness version recorded", m.harness?.version === JSON.parse(read(join(REPO, "package.json"))).version);
+  for (const s of ["gourd-task", "gourd-plan", "gourd-tdd", "gourd-docs", "gourd-adr", "gourd-land", "gourd-e2e", "gourd-web-react-vite", "gourd-hosting-caddy"]) check(`skill ${s} installed`, existsSync(join(dir, ".gourd/skills", s, "SKILL.md")));
+  for (const s of ["gourd-backend-ts", "gourd-mobile-android", "gourd-mobile-kmp"]) check(`skill ${s} not installed`, !existsSync(join(dir, ".gourd/skills", s)));
+  check("no backend or postgres guide", !existsSync(join(dir, ".gourd/guides/backend-ts.md")) && !existsSync(join(dir, ".gourd/guides/postgres.md")));
+  check("Playwright suite folder, no Maestro", existsSync(join(dir, "engineering/e2e/playwright/README.md")) && !existsSync(join(dir, "engineering/e2e/maestro")));
+  check("no store-listing for a web-only project", !existsSync(join(dir, "marketing/store-listing")));
+  check("repo layout: docs/, engineering/, marketing/", ["docs/plans", "docs/adr", "docs/architecture", "docs/wiki", "docs/analytics/events.yaml", "engineering/src/web", "engineering/infra/staging", "marketing/campaigns"].every((p) => existsSync(join(dir, p))));
+  const agents = read(join(dir, "AGENTS.md"));
+  check("AGENTS.md has the managed block pointing at gourd-task", agents.includes("<!-- gourd:begin -->") && agents.includes(".gourd/skills/gourd-task/SKILL.md"));
+  check("CLAUDE.md only points at AGENTS.md", read(join(dir, "CLAUDE.md")).includes("@AGENTS.md"));
+  check("Claude skills are links into .gourd/skills", isLink(join(dir, ".claude/skills/gourd-task")) && read(join(dir, ".claude/skills/gourd-task/SKILL.md")).includes("name: gourd-task"));
+  check("no codex/cursor/copilot wiring", !existsSync(join(dir, ".agents")) && !existsSync(join(dir, ".cursor")) && !existsSync(join(dir, ".github/skills")));
+  check("git repo on main, no commits", git(dir, "symbolic-ref", "--short", "HEAD").out.trim() === "main" && git(dir, "rev-parse", "--verify", "-q", "HEAD").code !== 0);
+  check("hooks active via core.hooksPath", git(dir, "config", "core.hooksPath").out.trim() === ".gourd/hooks");
+  const env = read(join(dir, "engineering/infra/local/.env.example"));
+  check("env example has BASE_URL and no DATABASE_URL", env.includes("BASE_URL=") && !env.includes("DATABASE_URL"));
+  check("no app code generated", !existsSync(join(dir, "engineering/src/web/package.json")) && !existsSync(join(dir, "package.json")));
+  const v = gourd(dir, ["verify"]);
+  check("day-1 gourd verify passes", v.code === 0, v.out);
+});
+
+scenario("wizard --config: full stack, all agents, empty remote, commit and push", () => {
+  const remote = bare("fullstack-remote");
+  const dir = fresh("full-stack");
+  const r = create([dir, "--config", answers(dir, {
+    project: { name: "Acme Notes" }, remote,
+    components: ["web", "backend", "mobile"],
+    web: { framework: "nextjs" }, backend: { database: "postgres" }, mobile: { approach: "native", platforms: ["android", "ios"], app_id: "com.acme.notes" },
+    analytics: { product_events: "posthog", crashes: "sentry" }, agents: ["claude", "codex", "cursor", "copilot"], commit: true, push: true,
+  })]);
+  check("exits 0", r.code === 0, r.out);
+  const m = manifest(dir);
+  check("modules: web, backend, android, ios", m.modules.map((x) => x.name).join() === "web,backend,android,ios", m.modules.map((x) => x.name).join());
+  check("native mobile splits into mobile/android and mobile/ios", m.modules.find((x) => x.name === "ios")?.path === "engineering/src/mobile/ios");
+  for (const s of ["gourd-web-nextjs", "gourd-backend-ts", "gourd-mobile-android", "gourd-mobile-ios"]) check(`skill ${s} installed`, existsSync(join(dir, ".gourd/skills", s, "SKILL.md")));
+  check("postgres, playwright and maestro guides installed", ["postgres", "playwright", "maestro"].every((g) => existsSync(join(dir, `.gourd/guides/${g}.md`))));
+  check("codex skills linked in .agents/skills", isLink(join(dir, ".agents/skills/gourd-task")));
+  check("cursor rule and skills", existsSync(join(dir, ".cursor/rules/gourd.mdc")) && isLink(join(dir, ".cursor/skills/gourd-task")));
+  check("copilot instructions and skills", read(join(dir, ".github/copilot-instructions.md")).includes("AGENTS.md") && isLink(join(dir, ".github/skills/gourd-task")));
+  check("store listing and Maestro folders exist", existsSync(join(dir, "marketing/store-listing/README.md")) && existsSync(join(dir, "engineering/e2e/maestro/README.md")));
+  check("ADR 0002 records the stack", read(join(dir, "docs/adr/0002-initial-stack.md")).includes("Next.js") && read(join(dir, "docs/adr/0002-initial-stack.md")).includes("product_events → posthog"));
+  const log = sh("git", ["--git-dir", remote, "log", "--format=%s", "main"]).out.trim();
+  check("remote main has exactly the scaffold commit", /^chore: scaffold project \(bittergourd v[\d.]+\)$/.test(log), log);
+  check("origin is set", git(dir, "remote", "get-url", "origin").out.trim() === remote);
+  check("working tree clean after commit", git(dir, "status", "--porcelain").out.trim() === "");
+
+  // A sneaky commit on main (bypassing pre-commit) still can't be pushed.
+  write(join(dir, "docs/wiki/extra.md"), "# Extra\n");
+  git(dir, "add", "."); git(dir, "commit", "-q", "--no-verify", "-m", "docs: extra");
+  const push = git(dir, "push", "origin", "main");
+  check("pre-push blocks pushing straight to main", push.code !== 0 && push.out.includes("blocked"), push.out);
+  git(dir, "reset", "-q", "--hard", "HEAD~1");
+  // A feature branch with docs only pushes fine, after verify --fast.
+  git(dir, "switch", "-qc", "docs/extra");
+  write(join(dir, "docs/wiki/extra.md"), "# Extra\n\nHow to do the extra thing.\n");
+  git(dir, "add", "."); const c = git(dir, "commit", "-qm", "docs: add extra page");
+  check("commit on a branch with a conventional message passes the hooks", c.code === 0, c.out);
+  const p2 = git(dir, "push", "-q", "-u", "origin", "docs/extra");
+  check("pushing a branch runs verify --fast and succeeds", p2.code === 0 && p2.out.includes("verify passed"), p2.out);
+});
+
+scenario("wizard piped: KMP mobile project through the interactive prompts", () => {
+  const dir = fresh("kmp-interactive");
+  const input = [
+    "Pocket Garden", "",       // name, slug default
+    "",                        // no remote
+    "9", "3",                  // invalid component number, then mobile
+    "2", "", "",               // kmp, platforms default (both), app id default
+    "",                        // hosting default
+    "1,3", "posthog", "",      // product events -> posthog, crashes -> later
+    "1,2",                     // claude, codex
+    "y",                       // create
+    "n",                       // no initial commit
+  ].join("\n") + "\n";
+  const r = create([dir], { input });
+  check("exits 0", r.code === 0, r.out);
+  check("re-prompts on an invalid choice", r.out.includes("Pick at least 1") || r.out.includes("Use the numbers"), r.out);
+  const m = manifest(dir);
+  const mod = m.modules[0] || {};
+  check("one mobile-kmp module at engineering/src/mobile", m.modules.length === 1 && mod.kind === "mobile-kmp" && mod.path === "engineering/src/mobile", JSON.stringify(m.modules));
+  check("both platforms and derived app id", mod.platforms?.join() === "android,ios" && mod.app_id === "com.pocket.garden", JSON.stringify(mod));
+  check("analytics destinations recorded", m.analytics.product_events === "posthog" && m.analytics.crashes === "later", JSON.stringify(m.analytics));
+  check("agents claude and codex", m.agents.join() === "claude,codex");
+  check("summary screen shown before generating", r.out.includes("Summary") && r.out.indexOf("Summary") < r.out.indexOf("Generated"));
+  check("same result as the equivalent --config run", (() => {
+    const d2 = fresh("kmp-config");
+    create([d2, "--config", answers(d2, { project: { name: "Pocket Garden" }, components: ["mobile"], mobile: { approach: "kmp", platforms: ["android", "ios"] }, analytics: { product_events: "posthog", crashes: "later" }, agents: ["claude", "codex"] })]);
+    return JSON.stringify(manifest(d2)) === JSON.stringify(m);
+  })());
+  check("no commit made when declined", git(dir, "rev-parse", "--verify", "-q", "HEAD").code !== 0);
+});
+
+scenario("refusals: the wizard stops instead of guessing", () => {
+  const ok = { project: { name: "X App" }, components: ["web"] };
+  let d = fresh("not-empty"); write(join(d, "notes.txt"), "hi");
+  let r = create([d, "--config", answers(d, ok)]);
+  check("non-empty folder is refused", r.code === 1 && r.out.includes("empty folder"), r.out);
+  check("and nothing was written", !existsSync(join(d, ".gourd")) && !existsSync(join(d, ".git")));
+
+  d = fresh("ds-store"); write(join(d, ".DS_Store"), "");
+  r = create([d, "--config", answers(d, ok)]);
+  check(".DS_Store alone doesn't count as content", r.code === 0, r.out);
+  r = create([d, "--config", answers(d, ok)]);
+  check("a folder with a harness points to gourd add", r.code === 1 && r.out.includes("gourd add"), r.out);
+
+  d = fresh("repo-with-history"); git(d, "init", "-q", "-b", "main"); write(join(d, ".keep"), ""); git(d, "add", "."); git(d, "commit", "-qm", "x");
+  unlinkSync(join(d, ".keep")); git(d, "add", "-A"); git(d, "commit", "-qm", "y");
+  r = create([d, "--config", answers(d, ok)]);
+  check("a repo with commits is refused", r.code === 1 && r.out.includes("commits already"), r.out);
+
+  d = fresh("empty-repo-master"); git(d, "init", "-q", "-b", "master");
+  r = create([d, "--config", answers(d, ok)]);
+  check("an empty existing repo is accepted and switched to main", r.code === 0 && git(d, "symbolic-ref", "--short", "HEAD").out.trim() === "main", r.out);
+
+  d = fresh("remote-has-refs");
+  r = create([d, "--config", answers(d, { ...ok, remote: bare("non-empty", true) })]);
+  check("a remote with commits is refused (no force-push)", r.code === 1 && r.out.includes("already has commits"), r.out);
+  check("and no repo was initialised", !existsSync(join(d, ".git")));
+
+  d = fresh("remote-unreachable");
+  r = create([d, "--config", answers(d, { ...ok, remote: join(WORK, "does-not-exist.git") })]);
+  check("an unreachable remote is refused with a hint", r.code === 1 && r.out.includes("Can't reach") && r.out.includes("check"), r.out);
+
+  d = fresh("bad-answers");
+  r = create([d, "--config", answers(d, { project: { name: "X" }, components: ["desktop", "mobile"], mobile: { approach: "native", app_id: "Not An Id" }, agents: ["vim"] })]);
+  check("bad answers are all reported together", r.code === 1 && r.out.includes('unknown "desktop"') && r.out.includes("app_id") && r.out.includes('unknown "vim"'), r.out);
+
+  d = fresh("interactive-bad-remote");
+  const remote = bare("non-empty-2", true);
+  r = create([d], { input: `Thing\n\n${join(WORK, "nope.git")}\n${remote}\n` });
+  check("interactive: unreachable remote asks again, non-empty remote stops", r.code === 1 && r.out.includes("Can't reach") && r.out.includes("already has commits"), r.out);
+});
+
+scenario("agent loop: branch, plan, red, green, docs, analytics, commit", () => {
+  const dir = fresh("loop");
+  create([dir, "--config", answers(dir, { project: { name: "Notes" }, components: ["web", "backend"], backend: { database: "none" }, agents: ["claude"], commit: true })]);
+  const payload = (tool, file) => JSON.stringify({ tool_name: tool, cwd: dir, tool_input: { file_path: file } });
+
+  let g = gourd(dir, ["guard", "claude"], { input: payload("Write", join(dir, "engineering/src/backend/x.ts")) });
+  check("Claude guard denies an edit on main", g.out.includes('"permissionDecision":"deny"'), g.out);
+  g = gourd(dir, ["guard", "claude"], { input: payload("Write", "/tmp/elsewhere.txt") });
+  check("Claude guard ignores files outside the repo", g.code === 0 && !g.out.trim(), g.out);
+  g = gourd(dir, ["guard", "claude"], { input: JSON.stringify({ tool_name: "Bash", cwd: dir, tool_input: { command: "ls" } }) });
+  check("Claude guard ignores non-edit tools", g.code === 0 && !g.out.trim());
+
+  write(join(dir, "engineering/src/backend/draft.ts"), "x");
+  let v = gourd(dir, ["verify"]);
+  check("code changes on main fail the plan check", v.code === 1 && failingChecks(v.out).includes("plan"), v.out);
+  git(dir, "add", "-A");
+  const onMain = git(dir, "commit", "-m", "feat: sneak onto main");
+  check("pre-commit blocks a commit on main", onMain.code !== 0 && onMain.out.includes("commits on main are blocked"), onMain.out);
+  git(dir, "reset", "-q");
+  unlinkSync(join(dir, "engineering/src/backend/draft.ts"));
+
+  git(dir, "switch", "-qc", "feat/notes-api");
+  g = gourd(dir, ["guard", "claude"], { input: payload("Edit", join(dir, "engineering/src/backend/x.ts")) });
+  check("Claude guard allows edits on a branch", g.code === 0 && !g.out.trim(), g.out);
+
+  // The agent creates the backend module (no dependencies: node's own runner).
+  const be = join(dir, "engineering/src/backend");
+  write(join(be, "package.json"), JSON.stringify({ name: "backend", type: "module", scripts: { build: "node --check src/notes.mjs", test: "node --test" } }, null, 2));
+  write(join(be, "src/notes.mjs"), "export function createNote(title) { throw new Error('not implemented'); }\n");
+  write(join(be, "src/notes.test.mjs"), "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { createNote } from './notes.mjs';\ntest('creates a note with a title', () => { assert.equal(createNote('Milk').title, 'Milk'); });\n");
+  v = gourd(dir, ["verify"]);
+  const red = failingChecks(v.out);
+  check("red: test fails, plan missing, docs stale", v.code === 1 && red.includes("backend test") && red.includes("plan") && red.includes("docs"), v.out);
+  check("web module is still skipped (no code)", v.out.includes("skip  module web"));
+
+  write(join(dir, "docs/plans/notes-api.md"), "---\nbranch: feat/notes-api\ndocs: affected\n---\n\n# Notes API\n\n## Acceptance criteria\n\n- [ ] A note can be created with a title.\n");
+  write(join(be, "src/notes.mjs"), "import { track } from './analytics.mjs';\nexport function createNote(title) { track('note_created', { length: title.length }); return { title }; }\n");
+  write(join(be, "src/analytics.mjs"), "export function track(name, props) {}\n");
+  v = gourd(dir, ["verify"]);
+  const green = failingChecks(v.out);
+  check("green: tests pass, plan found", !green.includes("backend test") && !green.includes("plan") && !green.includes("backend build"), v.out);
+  check("docs gate still fails until docs change", green.includes("docs"), v.out);
+  check("analytics gate catches an event missing from the plan", green.includes("analytics") && v.out.includes('tracks "note_created"'), v.out);
+
+  appendFileSync(join(dir, "docs/architecture/overview.md"), "\nThe backend exposes note creation through `createNote`, which emits `note_created`.\n");
+  write(join(dir, "docs/analytics/events.yaml"), "version: 1\nevents:\n  - name: note_created\n    purpose: Count notes created\n    owner: product\n    properties:\n      - name: length\n        type: integer\n        pii: false\n");
+  v = gourd(dir, ["verify"]);
+  check("verify passes once docs and the tracking plan are updated", v.code === 0, v.out);
+
+  appendFileSync(join(dir, "docs/wiki/getting-started.md"), "\nWe used to deploy by hand.\n");
+  v = gourd(dir, ["docs-check"]);
+  check("history phrasing in the wiki fails docs-check", v.code === 1 && v.out.includes("reads as history"), v.out);
+  write(join(dir, "docs/wiki/getting-started.md"), read(join(dir, "docs/wiki/getting-started.md")).replace("\nWe used to deploy by hand.\n", "\n"));
+  write(join(dir, "docs/architecture/flow.md"), "# Flow\n\n```mermaid\nlist --> notes\n```\n");
+  v = gourd(dir, ["docs-check"]);
+  check("a Mermaid block without a diagram type fails", v.code === 1 && v.out.includes("mermaid block"), v.out);
+  write(join(dir, "docs/architecture/flow.md"), "# Flow\n\n```mermaid\nflowchart LR\n    list --> notes\n```\n");
+
+  write(join(dir, "docs/analytics/events.yaml"), read(join(dir, "docs/analytics/events.yaml")) + "      - name: email\n        type: string\n        pii: true\n");
+  v = gourd(dir, ["analytics-check"]);
+  check("a PII property fails the analytics gate", v.code === 1 && v.out.includes("PII"), v.out);
+  write(join(dir, "docs/analytics/events.yaml"), read(join(dir, "docs/analytics/events.yaml")).replace(/      - name: email\n.*\n.*\n$/, ""));
+  write(join(dir, "docs/analytics/events.yaml"), read(join(dir, "docs/analytics/events.yaml")).replace("note_created\n    purpose", "NoteCreated\n    purpose"));
+  v = gourd(dir, ["analytics-check"]);
+  check("a badly named event fails the analytics gate", v.code === 1 && v.out.includes("object_action"), v.out);
+  write(join(dir, "docs/analytics/events.yaml"), read(join(dir, "docs/analytics/events.yaml")).replace("NoteCreated", "note_created"));
+
+  v = gourd(dir, ["verify"]);
+  check("everything green again", v.code === 0, v.out);
+  git(dir, "add", "-A");
+  const c = git(dir, "commit", "-qm", "feat(notes): create notes with a title");
+  check("the user's commit on the branch passes the hooks", c.code === 0, c.out);
+  v = gourd(dir, ["verify"]);
+  check("verify still passes after commit (diff vs main)", v.code === 0, v.out);
+
+  // docs: not-affected escape hatch.
+  git(dir, "switch", "-qc", "refactor/rename");
+  write(join(be, "src/notes.mjs"), read(join(be, "src/notes.mjs")).replace("createNote(title)", "createNote(title /* trimmed */)"));
+  v = gourd(dir, ["verify"]);
+  check("a code-only change without a plan fails", v.code === 1 && failingChecks(v.out).includes("plan"), v.out);
+  write(join(dir, "docs/plans/rename.md"), "---\nbranch: refactor/rename\ndocs: not-affected\n---\n\n# Rename\n\nInternal comment only; no behaviour changes.\n");
+  v = gourd(dir, ["verify"]);
+  check("plan with docs: not-affected lets a docs-free change pass", v.code === 0, v.out);
+});
+
+scenario("re-run: upgrade, add, drift repair, user content preserved", () => {
+  const dir = fresh("rerun");
+  create([dir, "--config", answers(dir, { project: { name: "Acme Notes" }, components: ["web"], agents: ["claude"] })]);
+  write(join(dir, "AGENTS.md"), read(join(dir, "AGENTS.md")) + "\n## Team notes\n\nOur own rule: keep PRs small.\n");
+  write(join(dir, ".gourd/skills/local/release-checklist/SKILL.md"), "---\nname: release-checklist\ndescription: \"Use before tagging a release.\"\n---\n\n# Release checklist\n");
+  write(join(dir, "docs/wiki/getting-started.md"), "# Getting started\n\nOur own words.\n");
+  write(join(dir, ".gourd/guides/git.md"), "tampered");
+
+  let r = create(["upgrade"], { cwd: dir });
+  check("upgrade exits 0", r.code === 0, r.out);
+  const agents = read(join(dir, "AGENTS.md"));
+  check("AGENTS.md keeps the user's section and the managed block", agents.includes("Our own rule: keep PRs small.") && agents.includes("gourd-task/SKILL.md") && agents.split("<!-- gourd:begin -->").length === 2);
+  check("managed guide restored", read(join(dir, ".gourd/guides/git.md")).includes("# Git"));
+  check("user wiki page untouched", read(join(dir, "docs/wiki/getting-started.md")).includes("Our own words."));
+  check("local skill kept and linked for Claude", existsSync(join(dir, ".gourd/skills/local/release-checklist/SKILL.md")) && isLink(join(dir, ".claude/skills/release-checklist")));
+  check("local skill listed in INDEX.md", read(join(dir, ".gourd/skills/INDEX.md")).includes("release-checklist"));
+
+  r = gourd(dir, ["add", "mobile", "--config", answers(dir, { mobile: { approach: "kmp", platforms: ["android"] } })], { env: { BITTERGOURD_HOME: REPO } });
+  const m = manifest(dir);
+  check("gourd add mobile adds only a KMP module", r.code === 0 && m.modules.map((x) => x.kind).join() === "web-react-vite,mobile-kmp", r.out);
+  check("mobile skill, guide and Maestro suite appear", existsSync(join(dir, ".gourd/skills/gourd-mobile-kmp/SKILL.md")) && existsSync(join(dir, ".gourd/guides/maestro.md")) && existsSync(join(dir, "engineering/e2e/maestro/README.md")));
+  check("engineering/AGENTS.md now lists the mobile module", read(join(dir, "engineering/AGENTS.md")).includes("mobile-kmp"));
+  check("new mobile skill linked for Claude", isLink(join(dir, ".claude/skills/gourd-mobile-kmp")));
+  r = gourd(dir, ["add", "web"], { env: { BITTERGOURD_HOME: REPO } });
+  check("adding a second web without a name is refused", r.code === 1 && r.out.includes("give it a name"), r.out);
+  r = gourd(dir, ["add", "backend", "payments", "--config", answers(dir, { backend: { database: "postgres" } })], { env: { BITTERGOURD_HOME: REPO } });
+  const pay = manifest(dir).modules.find((x) => x.name === "payments");
+  check("a named second backend gets its own folder", r.code === 0 && pay?.path === "engineering/src/payments" && existsSync(join(dir, "engineering/src/payments/README.md")), r.out);
+  check("postgres guide installed with it", existsSync(join(dir, ".gourd/guides/postgres.md")));
+
+  unlinkSync(join(dir, ".claude/skills/gourd-task"));
+  write(join(dir, "AGENTS.md"), read(join(dir, "AGENTS.md")).replace("Before any task", "Whenever"));
+  r = gourd(dir, ["sync", "--check"]);
+  check("sync --check reports a missing link and an edited block", r.code === 1 && r.out.includes("gourd-task") && r.out.includes("AGENTS.md"), r.out);
+  const v = gourd(dir, ["verify"]);
+  check("verify fails on drift", v.code === 1 && failingChecks(v.out).includes("wiring"), v.out);
+  r = gourd(dir, ["sync"]);
+  check("sync repairs both", r.code === 0 && gourd(dir, ["sync", "--check"]).code === 0, r.out);
+  check("a second sync changes nothing", gourd(dir, ["sync"]).out.includes("already in sync"));
+
+  write(join(dir, ".claude/settings.json"), "{ not json");
+  r = gourd(dir, ["sync"]);
+  check("invalid .claude/settings.json is reported and left alone", r.code === 1 && read(join(dir, ".claude/settings.json")) === "{ not json", r.out);
+  write(join(dir, ".claude/settings.json"), JSON.stringify({ model: "opus", hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "other-tool" }] }] } }));
+  gourd(dir, ["sync"]);
+  const s = JSON.parse(read(join(dir, ".claude/settings.json")));
+  check("existing Claude settings are merged, not replaced", s.model === "opus" && s.hooks.PreToolUse.length === 2 && s.hooks.PreToolUse[0].hooks[0].command === "other-tool");
+});
+
+scenario("remote: gourd remote adds only an empty remote", () => {
+  const dir = fresh("remote-later");
+  create([dir, "--config", answers(dir, { project: { name: "Later" }, components: ["backend"] })]);
+  let r = gourd(dir, ["remote", bare("later-full", true)]);
+  check("refuses a non-empty remote", r.code === 1 && r.out.includes("not empty"), r.out);
+  const empty = bare("later-empty");
+  r = gourd(dir, ["remote", empty]);
+  check("adds an empty one as origin", r.code === 0 && git(dir, "remote", "get-url", "origin").out.trim() === empty, r.out);
+  r = gourd(dir, ["remote", empty]);
+  check("refuses when origin already exists", r.code === 1 && r.out.includes("already set"), r.out);
+});
+
+scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run", () => {
+  const remote = bare("ci-remote");
+  const dir = fresh("ci-origin");
+  create([dir, "--config", answers(dir, { project: { name: "CI App" }, remote, components: ["backend"], agents: ["claude", "codex"], commit: true, push: true })]);
+  const base = git(dir, "rev-parse", "HEAD").out.trim();
+  git(dir, "switch", "-qc", "feat/health");
+  const be = join(dir, "engineering/src/backend");
+  write(join(be, "package.json"), JSON.stringify({ name: "b", type: "module", scripts: { build: "node --check src/a.mjs", test: "node --test" } }));
+  write(join(be, "src/a.mjs"), "export const ok = () => true;\n");
+  write(join(be, "src/a.test.mjs"), "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { ok } from './a.mjs';\ntest('ok', () => assert.ok(ok()));\n");
+  write(join(dir, "docs/plans/health.md"), "---\nbranch: feat/health\n---\n\n# Health\n");
+  appendFileSync(join(dir, "docs/architecture/overview.md"), "\nThe backend answers `ok()`.\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "feat: add health check");
+  const pushed = git(dir, "push", "-q", "-u", "origin", "feat/health");
+  check("feature branch pushes (pre-push verify passes)", pushed.code === 0, pushed.out);
+
+  const clone = join(WORK, "ci-clone");
+  sh("git", ["clone", "-q", "-b", "feat/health", remote, clone]);
+  check("skill links survive a clone", isLink(join(clone, ".claude/skills/gourd-task")) && existsSync(join(clone, ".agents/skills/gourd-task/SKILL.md")));
+  let v = gourd(clone, ["verify"]);
+  check("a fresh clone flags that hooks aren't on yet", v.code === 1 && v.out.includes("core.hooksPath"), v.out);
+  gourd(clone, ["sync"]);
+  v = gourd(clone, ["verify"]);
+  check("after gourd sync the clone verifies", v.code === 0, v.out);
+
+  const ci = join(WORK, "ci-checkout");
+  sh("git", ["clone", "-q", remote, ci]); git(ci, "checkout", "-q", "--detach", "origin/feat/health");
+  v = gourd(ci, ["verify"], { env: { CI: "true", GOURD_BASE: base } });
+  check("CI run (detached, GOURD_BASE set) passes", v.code === 0, v.out);
+  check("CI ran the backend build and tests", v.out.includes("pass  backend build") && v.out.includes("pass  backend test"), v.out);
+  writeFileSync(join(ci, "engineering/src/backend/src/a.mjs"), "export const ok = () => false;\n");
+  v = gourd(ci, ["verify"], { env: { CI: "true", GOURD_BASE: base } });
+  check("CI fails when a test breaks", v.code === 1 && failingChecks(v.out).includes("backend test"), v.out);
+  const wf = read(join(dir, ".github/workflows/gourd.yml"));
+  check("workflow runs gourd verify with the PR base", wf.includes(".gourd/bin/gourd verify") && wf.includes("GOURD_BASE"));
+});
+
+// ============ report ============
+
+let passed = 0, failed = 0;
+for (const s of results) {
+  const bad = s.checks.filter((c) => !c.ok);
+  console.log(`\n${bad.length ? "✗" : "✓"} ${s.name}`);
+  for (const c of s.checks) {
+    if (c.ok) passed++; else failed++;
+    console.log(`  ${c.ok ? "✓" : "✗"} ${c.what}`);
+    if (!c.ok && c.detail) console.log(c.detail.split("\n").slice(-25).map((l) => `      ${l}`).join("\n"));
+  }
+}
+console.log(`\n${passed} checks passed, ${failed} failed, ${results.length} scenarios. Work folder: ${WORK}`);
+if (!failed) rmSync(WORK, { recursive: true, force: true });
+process.exit(failed ? 1 : 0);

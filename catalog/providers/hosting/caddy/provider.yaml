@@ -1,0 +1,14 @@
+# Hosting contract, self-hosted target: Docker Compose services behind Caddy
+# on a server the user controls. Every hosting provider answers the same six
+# operations; the gourd-hosting-caddy skill and guide say how.
+provider: caddy
+slot: hosting
+operations:
+  local: Docker Compose on the dev machine (engineering/infra/local/compose.yaml)
+  deploy: Copy the release's compose file and image tags to the server, pull, and restart with docker compose up -d
+  rollback: Re-run deploy with the previous release's image tags (kept in releases/<env>.log on the server)
+  health: curl -fsS https://<host>/healthz for each service behind Caddy
+  logs: docker compose logs --since 1h <service> on the server
+  secrets: An .env file per environment on the server, mode 600, never in git; CI secrets for the deploy key
+artifacts: Docker images tagged with the git SHA, pushed to a registry the user chooses
+promotion: The image that passed staging is the one production runs
