@@ -117,6 +117,7 @@ scenario("wizard --config: web-only project, no remote, no commit", () => {
   check("no backend or postgres guide", !existsSync(join(dir, ".gourd/guides/backend-ts.md")) && !existsSync(join(dir, ".gourd/guides/postgres.md")));
   check("Playwright suite folder, no Maestro", existsSync(join(dir, "engineering/e2e/playwright/README.md")) && !existsSync(join(dir, "engineering/e2e/maestro")));
   check("no store-listing for a web-only project", !existsSync(join(dir, "marketing/store-listing")));
+  check("no analytics answer means analytics is off, and the docs say so", Object.keys(m.analytics).length === 0 && read(join(dir, "docs/adr/0002-initial-stack.md")).includes("Analytics: off") && read(join(dir, ".gourd/skills/gourd-analytics/SKILL.md")).includes("Check first whether analytics is on"));
   check("repo layout: docs/, engineering/, marketing/", ["docs/plans", "docs/adr", "docs/architecture", "docs/wiki", "docs/analytics/events.yaml", "engineering/src/web", "engineering/infra/staging", "marketing/campaigns"].every((p) => existsSync(join(dir, p))));
   const agents = read(join(dir, "AGENTS.md"));
   check("AGENTS.md has the managed block pointing at gourd-task", agents.includes("<!-- gourd:begin -->") && agents.includes(".gourd/skills/gourd-task/SKILL.md"));
@@ -169,7 +170,7 @@ scenario("wizard --config: full stack, all agents, empty remote, commit and push
   check("cursor rule and skills", existsSync(join(dir, ".cursor/rules/gourd.mdc")) && isLink(join(dir, ".cursor/skills/gourd-task")));
   check("copilot instructions and skills", read(join(dir, ".github/copilot-instructions.md")).includes("AGENTS.md") && isLink(join(dir, ".github/skills/gourd-task")));
   check("store listing and Maestro folders exist", existsSync(join(dir, "marketing/store-listing/README.md")) && existsSync(join(dir, "engineering/e2e/maestro/README.md")));
-  check("ADR 0002 records the stack", read(join(dir, "docs/adr/0002-initial-stack.md")).includes("Next.js") && read(join(dir, "docs/adr/0002-initial-stack.md")).includes("product_events → posthog"));
+  check("ADR 0002 records the stack", read(join(dir, "docs/adr/0002-initial-stack.md")).includes("Next.js") && read(join(dir, "docs/adr/0002-initial-stack.md")).includes("product events → posthog"));
   const log = sh("git", ["--git-dir", remote, "log", "--format=%s", "main"]).out.trim();
   check("remote main has exactly the scaffold commit", /^chore: scaffold project \(bittergourd v[\d.]+\)$/.test(log), log);
   check("origin is set", git(dir, "remote", "get-url", "origin").out.trim() === remote);
@@ -196,30 +197,76 @@ scenario("wizard piped: KMP mobile project through the interactive prompts", () 
     "Pocket Garden", "",       // name, slug default
     "",                        // no remote
     "9", "3",                  // invalid component number, then mobile
-    "2", "", "",               // kmp, platforms default (both), app id default
-    "",                        // hosting default
-    "1,3", "posthog", "",      // product events -> posthog, crashes -> later
+    "1,3", "3", "",            // native Android + KMP is refused, then KMP; app id default
+    "",                        // hosting default: None, since it's mobile only
+    "",                        // CI default: No, since there's no GitHub remote
+    "",                        // analytics: yes (default)
     "1,2",                     // claude, codex
     "y",                       // create
     "n",                       // no initial commit
   ].join("\n") + "\n";
   const r = create([dir], { input });
   check("exits 0", r.code === 0, r.out);
-  check("re-prompts on an invalid choice", r.out.includes("Pick at least 1") || r.out.includes("Use the numbers"), r.out);
+  check("re-prompts on an invalid choice", r.out.includes("Use the numbers above"), r.out);
+  check("refuses KMP together with a native app", r.out.includes("Kotlin Multiplatform already covers Android and iOS"), r.out);
   const m = manifest(dir);
   const mod = m.modules[0] || {};
   check("one mobile-kmp module at engineering/src/mobile", m.modules.length === 1 && mod.kind === "mobile-kmp" && mod.path === "engineering/src/mobile", JSON.stringify(m.modules));
   check("KMP project gets the Kotlin mobile skill set and the KMP entry skill", ["gourd-mobile-kmp", "gourd-mobile-orbit-mvi", "gourd-mobile-new-module", "gourd-mobile-design-system"].every((s) => existsSync(join(dir, ".gourd/skills", s, "SKILL.md"))) && !existsSync(join(dir, ".gourd/skills/gourd-mobile-android")));
   check("both platforms and derived app id", mod.platforms?.join() === "android,ios" && mod.app_id === "com.pocket.garden", JSON.stringify(mod));
-  check("analytics destinations recorded", m.analytics.product_events === "posthog" && m.analytics.crashes === "later", JSON.stringify(m.analytics));
+  check("CI is a question with a reason, and stays local by default", r.out.includes("Run the checks on GitHub Actions too?") && r.out.includes("If you'll use CI/CD on GitHub") && m.ci === "none" && r.out.includes("CI:        local only"), r.out);
+  check("no GitHub workflow without CI, and the docs say the checks are local", !existsSync(join(dir, ".github/workflows")) && read(join(dir, "docs/wiki/running-tests.md")).includes("There is no CI") && read(join(dir, "docs/adr/0002-initial-stack.md")).includes("CI: none"));
+  check("the land skill knows how to finish without CI", read(join(dir, ".gourd/skills/gourd-land/SKILL.md")).includes("the project has no CI and the checks are local"));
+  check("mobile-only project defaults to no hosting target", m.hosting === "none" && r.out.includes("Hosting:   none for now"), JSON.stringify(m.hosting));
+  check("no hosting skill, guide or provider without a hosting target", !existsSync(join(dir, ".gourd/skills/gourd-hosting-caddy")) && !existsSync(join(dir, ".gourd/guides/hosting-caddy.md")) && !existsSync(join(dir, ".gourd/providers/hosting")));
+  check("starting docs say no hosting target is chosen yet", read(join(dir, "engineering/infra/staging/README.md")).includes("none chosen yet") && read(join(dir, "docs/adr/0002-initial-stack.md")).includes("Hosting: none chosen yet") && !read(join(dir, "engineering/infra/local/README.md")).includes("Docker Compose"));
+  check("day-1 verify passes with no hosting target", r.out.includes("verify passed"), r.out);
+  check("analytics is one question with a reason, not one per kind", r.out.includes("Set up analytics?") && r.out.includes("Analytics shows what people do") && !r.out.includes("Where should"), r.out);
+  check("yes turns on every kind with the tool decided later", Object.keys(m.analytics).length === 5 && Object.values(m.analytics).every((v) => v === "later") && r.out.includes("Analytics: on for all kinds; tools chosen later"), JSON.stringify(m.analytics));
   check("agents claude and codex", m.agents.join() === "claude,codex");
   check("summary screen shown before generating", r.out.includes("Summary") && r.out.indexOf("Summary") < r.out.indexOf("Generated"));
   check("same result as the equivalent --config run", (() => {
     const d2 = fresh("kmp-config");
-    create([d2, "--config", answers(d2, { project: { name: "Pocket Garden" }, components: ["mobile"], mobile: { approach: "kmp", platforms: ["android", "ios"] }, analytics: { product_events: "posthog", crashes: "later" }, agents: ["claude", "codex"] })]);
+    create([d2, "--config", answers(d2, { project: { name: "Pocket Garden" }, components: ["mobile"], mobile: { approach: "kmp", platforms: ["android", "ios"] }, analytics: true, agents: ["claude", "codex"] })]);
     return JSON.stringify(manifest(d2)) === JSON.stringify(m);
   })());
   check("no commit made when declined", git(dir, "rev-parse", "--verify", "-q", "HEAD").code !== 0);
+  // gourd upgrade finds Bittergourd without BITTERGOURD_HOME or npm: the
+  // wizard recorded where it ran from, in a gitignored file.
+  check("the project remembers where Bittergourd lives, outside git", read(join(dir, ".gourd/local/bittergourd-home")).trim() === REPO && git(dir, "check-ignore", "-q", ".gourd/local/bittergourd-home").code === 0);
+  const up = gourd(dir, ["upgrade"]);
+  check("gourd upgrade works with no BITTERGOURD_HOME and nothing on npm", up.code === 0 && up.out.includes("Harness refreshed"), up.out);
+  const bad = gourd(dir, ["upgrade"], { env: { BITTERGOURD_HOME: join(WORK, "nowhere") } });
+  check("a wrong BITTERGOURD_HOME is named, not sent to npm", bad.code === 1 && bad.out.includes("no bin/create-bittergourd.mjs there"), bad.out);
+  // A hosting target can be added later and taken away again.
+  const mf = join(dir, ".gourd/manifest.yaml");
+  writeFileSync(mf, read(mf).replace(/^hosting: none$/m, "hosting: caddy"));
+  gourd(dir, ["upgrade"]);
+  check("hosting: caddy plus upgrade adds the Caddy skill, guide and provider", existsSync(join(dir, ".gourd/skills/gourd-hosting-caddy/SKILL.md")) && existsSync(join(dir, ".gourd/guides/hosting-caddy.md")) && existsSync(join(dir, ".gourd/providers/hosting/caddy/provider.yaml")));
+  writeFileSync(mf, read(mf).replace(/^hosting: caddy$/m, "hosting: none"));
+  gourd(dir, ["upgrade"]);
+  writeFileSync(mf, read(mf).replace(/^ci: none$/m, "ci: github"));
+  gourd(dir, ["upgrade"]);
+  check("ci: github plus upgrade adds the workflow", existsSync(join(dir, ".github/workflows/gourd.yml")));
+  writeFileSync(mf, read(mf).replace(/^ci: github$/m, "ci: none"));
+  gourd(dir, ["upgrade"]);
+  check("ci: none plus upgrade removes the workflow again", !existsSync(join(dir, ".github/workflows")));
+  check("hosting back to none plus upgrade removes them again", !existsSync(join(dir, ".gourd/skills/gourd-hosting-caddy")) && !existsSync(join(dir, ".gourd/guides/hosting-caddy.md")) && !existsSync(join(dir, ".gourd/providers/hosting")));
+});
+
+scenario("keyboard prompts: arrows, space and enter in a terminal", () => {
+  const r = spawnSync(process.execPath, [join(REPO, "test/keyboard-driver.mjs")], { encoding: "utf8", timeout: 20000 });
+  let k = {};
+  try { k = JSON.parse(r.stdout); } catch {}
+  const detail = `${r.stdout}${r.stderr}`;
+  check("space then enter picks native Android only", JSON.stringify(k.androidOnly) === JSON.stringify({ approach: "native", platforms: ["android"], app_id: "com.pocket.garden" }), detail);
+  check("down arrow reaches native iOS, picked on its own", JSON.stringify(k.iosOnly?.platforms) === '["ios"]' && k.iosOnly?.approach === "native", detail);
+  check("enter with nothing picked asks to press space", k.sawEmptyError === true, detail);
+  check("KMP with a native app is refused, KMP alone covers both", k.sawKmpError === true && k.kmp?.approach === "kmp" && k.kmp?.platforms?.join() === "android,ios", detail);
+  check("single choice moves with the arrows", k.select === "c", detail);
+  check("a toggles all, a again clears, space picks one", JSON.stringify(k.agents) === '["claude"]', detail);
+  check("rows are cut to the terminal width, so redraws never wrap", k.widest > 0 && k.widest <= 59, detail);
+  check("the answer is shown next to the question once confirmed", k.summaryShown === true, detail);
 });
 
 scenario("refusals: the wizard stops instead of guessing", () => {
@@ -348,6 +395,36 @@ scenario("agent loop: branch, plan, red, green, docs, analytics, commit", () => 
   git(dir, "checkout", "-q", "--", "."); git(dir, "switch", "-q", "feat/notes-api");
   git(dir, "branch", "-q", "-D", "fix/rename");
 
+  // Tests first for every code change, not only UI work.
+  git(dir, "switch", "-qc", "fix/title-trim");
+  write(join(dir, "docs/plans/title-trim.md"), "---\nbranch: fix/title-trim\ndocs: not-affected\n---\n\n# Trim titles\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "docs: plan title trimming");
+  const HEADONLY = { GOURD_BASE: "HEAD" };
+  write(join(be, "src/notes.mjs"), read(join(be, "src/notes.mjs")).replace("return { title }", "return { title: title.trim() }"));
+  let t = gourd(dir, ["tests-check"], { env: HEADONLY });
+  check("tests gate: a non-UI code change with no test change fails", t.code === 1 && t.out.includes("no tests did") && t.out.includes("gourd-tdd"), t.out);
+  v = gourd(dir, ["verify"], { env: HEADONLY });
+  check("gourd verify fails on it as 'tests'", v.code === 1 && failingChecks(v.out).includes("tests"), v.out);
+  write(join(be, "src/notes.test.mjs"), read(join(be, "src/notes.test.mjs")) + "test('trims the title', () => { assert.equal(createNote('  Milk ').title, 'Milk'); });\n");
+  t = gourd(dir, ["tests-check"], { env: HEADONLY });
+  check("tests gate: passes once a test changes with the code", t.code === 0 && t.out.includes("1 test file"), t.out);
+  git(dir, "checkout", "-q", "--", "engineering/src/backend/src/notes.test.mjs");
+  write(join(dir, "docs/plans/title-trim.md"), "---\nbranch: fix/title-trim\ndocs: not-affected\ntests: not-affected\n---\n\n# Trim titles\n");
+  t = gourd(dir, ["tests-check"], { env: HEADONLY });
+  check("tests gate: 'tests: not-affected' without a reason still fails", t.code === 1 && t.out.includes("tests_reason"), t.out);
+  write(join(dir, "docs/plans/title-trim.md"), "---\nbranch: fix/title-trim\ndocs: not-affected\ntests: not-affected\ntests_reason: Only renames an internal variable; behaviour is unchanged.\n---\n\n# Trim titles\n");
+  git(dir, "add", "docs/plans/title-trim.md"); git(dir, "commit", "-qm", "docs: mark tests not affected");
+  t = gourd(dir, ["tests-check"], { env: HEADONLY });
+  check("tests gate: an explained exemption passes and is shown", t.code === 0 && t.out.includes("renames an internal variable"), t.out);
+  const tmp = git(dir, "stash", "-q"); git(dir, "checkout", "-q", "--detach"); git(dir, "stash", "pop", "-q");
+  t = gourd(dir, ["tests-check"], { env: { ...HEADONLY, CI: "true" } });
+  check("CI (detached): without the branch name the plan's exemption can't be found", t.code === 1, t.out);
+  t = gourd(dir, ["tests-check"], { env: { ...HEADONLY, CI: "true", GOURD_BRANCH: "fix/title-trim" } });
+  check("CI (detached): GOURD_BRANCH finds the plan and honours the exemption", t.code === 0, t.out);
+  t = gourd(dir, ["docs-check"], { env: { ...HEADONLY, CI: "true", GITHUB_HEAD_REF: "fix/title-trim" } });
+  check("CI (detached): GITHUB_HEAD_REF also works, for docs exemptions too", t.code === 0 && t.out.includes("not-affected"), t.out);
+  git(dir, "checkout", "-q", "--", "."); git(dir, "switch", "-q", "feat/notes-api");
+
   // docs: not-affected escape hatch.
   git(dir, "switch", "-qc", "refactor/rename");
   write(join(be, "src/notes.mjs"), read(join(be, "src/notes.mjs")).replace("createNote(title)", "createNote(title /* trimmed */)"));
@@ -408,6 +485,43 @@ scenario("re-run: upgrade, add, drift repair, user content preserved", () => {
   check("existing Claude settings are merged, not replaced", s.model === "opus" && s.hooks.PreToolUse.length === 2 && s.hooks.PreToolUse[0].hooks[0].command === "other-tool");
 });
 
+scenario("upgrade: the wizard again, answers kept, settings filled from the project", () => {
+  const dir = fresh("upgrade-wizard");
+  create([dir, "--config", answers(dir, { project: { name: "Upgrade Me" }, components: ["web"], ci: "github", analytics: true, agents: ["claude", "codex"] })]);
+  check("starts with the GitHub workflow and Codex links", existsSync(join(dir, ".github/workflows/gourd.yml")) && isLink(join(dir, ".agents/skills/gourd-task")));
+
+  // A project set up before the CI question existed has no ci line. Upgrade
+  // must keep its workflow, not read the gap as "no CI".
+  const mf = join(dir, ".gourd/manifest.yaml");
+  writeFileSync(mf, read(mf).replace(/^ci: github\n/m, ""));
+  let r = gourd(dir, ["upgrade"]);
+  check("a manifest from before the CI question keeps its workflow on upgrade", r.code === 0 && existsSync(join(dir, ".github/workflows/gourd.yml")) && manifest(dir).ci === "github", r.out);
+  check("and says it filled the setting in from the project", r.out.includes("Filled in from the project") && r.out.includes("your GitHub workflow is kept"), r.out);
+  check("no terminal: every answer kept, and it says nothing changed", r.out.includes("None. The harness files are refreshed"), r.out);
+
+  // The wizard again: keep parts and hosting, turn CI off, keep analytics,
+  // swap Codex for Cursor, then decline.
+  const answersIn = (lines) => lines.join("\n") + "\n";
+  r = gourd(dir, ["upgrade", "--ask"], { input: answersIn(["", "", "2", "", "1,3", "n"]) });
+  check("declining at Apply changes nothing", r.code === 1 && r.out.includes("Nothing was changed") && existsSync(join(dir, ".github/workflows/gourd.yml")) && manifest(dir).ci === "github", r.out);
+  check("current answers are the defaults", r.out.includes("Your current answers are selected") && r.out.includes("Choose 1-2 (1)") && r.out.includes("(1,2)"), r.out);
+  check("changes are listed before anything is written", /CI\s+GitHub Actions\s+→\s+local only/.test(r.out) && /Agents\s+claude, codex\s+→\s+claude, cursor/.test(r.out), r.out);
+
+  r = gourd(dir, ["upgrade", "--ask"], { input: answersIn(["", "", "2", "", "1,3", "y"]) });
+  const m = manifest(dir);
+  check("applying turns CI off and removes the workflow", r.code === 0 && m.ci === "none" && !existsSync(join(dir, ".github/workflows")), r.out);
+  check("Cursor gets its links and rule; Codex's links are removed", isLink(join(dir, ".cursor/skills/gourd-task")) && existsSync(join(dir, ".cursor/rules/gourd.mdc")) && !existsSync(join(dir, ".agents")), r.out);
+  check("unchanged answers stay as they were", m.hosting === "caddy" && Object.keys(m.analytics).length === 5 && m.modules.length === 1);
+  check("the project still verifies", gourd(dir, ["verify", "--fast"]).code === 0);
+
+  // Parts can be added, not removed.
+  r = gourd(dir, ["upgrade", "--ask"], { input: answersIn(["3", "1,3", "1", "", "", "", "", "1,3", "y"]) });
+  const m2 = manifest(dir);
+  check("dropping an existing part is refused and asked again", r.out.includes("Upgrade adds parts but doesn't remove them"), r.out);
+  check("adding mobile asks only its questions and adds the module", r.code === 0 && m2.modules.some((x) => x.kind === "mobile-android") && m2.modules.some((x) => x.kind === "web-react-vite") && existsSync(join(dir, ".gourd/skills/gourd-mobile-android/SKILL.md")), r.out);
+  check("and points to the ADR and architecture docs", r.out.includes("gourd-adr"), r.out);
+});
+
 scenario("remote: gourd remote adds only an empty remote", () => {
   const dir = fresh("remote-later");
   create([dir, "--config", answers(dir, { project: { name: "Later" }, components: ["backend"] })]);
@@ -423,7 +537,7 @@ scenario("remote: gourd remote adds only an empty remote", () => {
 scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run", () => {
   const remote = bare("ci-remote");
   const dir = fresh("ci-origin");
-  create([dir, "--config", answers(dir, { project: { name: "CI App" }, remote, components: ["backend"], agents: ["claude", "codex"], commit: true, push: true })]);
+  create([dir, "--config", answers(dir, { project: { name: "CI App" }, remote, components: ["backend"], ci: "github", agents: ["claude", "codex"], commit: true, push: true })]);
   const base = git(dir, "rev-parse", "HEAD").out.trim();
   git(dir, "switch", "-qc", "feat/health");
   const be = join(dir, "engineering/src/backend");
@@ -455,7 +569,7 @@ scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run",
   v = gourd(ci, ["verify"], { env: { CI: "true", GOURD_BASE: base } });
   check("CI fails when a test breaks", v.code === 1 && failingChecks(v.out).includes("backend test"), v.out);
   const wf = read(join(dir, ".github/workflows/gourd.yml"));
-  check("workflow runs gourd verify with the PR base", wf.includes(".gourd/bin/gourd verify") && wf.includes("GOURD_BASE"));
+  check("workflow runs gourd verify with the PR base and branch", wf.includes(".gourd/bin/gourd verify") && wf.includes("GOURD_BASE") && wf.includes("GOURD_BRANCH: ${{ github.head_ref }}"));
 });
 
 scenario("humanizer: linked to its repo, required, updated from upstream", () => {

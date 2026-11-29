@@ -7,7 +7,7 @@
 // With check=true nothing is written; drift is returned as a list of problems.
 
 import { join, dirname, relative, resolve } from "node:path";
-import { existsSync, readdirSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
+import { existsSync, readdirSync, lstatSync, readlinkSync, unlinkSync, rmdirSync } from "node:fs";
 import { upsertBlock, readBlock } from "./blocks.mjs";
 import { readText, writeManaged, ensureSymlink } from "./fsutil.mjs";
 import { loadManifest } from "./manifest.mjs";
@@ -61,6 +61,14 @@ export const ADAPTERS = {
   cursor: { skillsDir: ".cursor/skills", rule: ".cursor/rules/gourd.mdc" },
   copilot: { skillsDir: ".github/skills", instructions: ".github/copilot-instructions.md" },
 };
+
+// Removes dir and then its parents while they're empty, stopping at root.
+function removeIfEmpty(dir, root) {
+  while (dir.startsWith(root) && dir !== root && existsSync(dir) && !readdirSync(dir).length) {
+    rmdirSync(dir);
+    dir = dirname(dir);
+  }
+}
 
 const CLAUDE_GUARD = 'node "$CLAUDE_PROJECT_DIR/.gourd/bin/gourd.mjs" guard claude';
 const CLAUDE_ASK = ["Bash(git commit:*)", "Bash(git push:*)"];
@@ -203,6 +211,25 @@ export function sync(root, { check = false, hooks = true } = {}) {
       else note(a.rule, writeManaged(join(root, a.rule), cursorRule()));
     }
     if (a.instructions) blockFile(a.instructions, "Read AGENTS.md at the repository root and follow it. The harness lives in .gourd/.");
+  }
+
+  // Agents taken off the list lose their skill links and the files that are
+  // Bittergourd's alone. Files that may hold the user's own text too
+  // (CLAUDE.md, .claude/settings.json, copilot-instructions.md) stay.
+  if (!check) {
+    for (const [agent, a] of Object.entries(ADAPTERS)) {
+      if ((manifest.agents || []).includes(agent)) continue;
+      const dir = join(root, a.skillsDir);
+      if (existsSync(dir)) {
+        for (const name of readdirSync(dir)) {
+          const link = join(dir, name);
+          let st; try { st = lstatSync(link); } catch { continue; }
+          if (st.isSymbolicLink() && resolve(dir, readlinkSync(link)).startsWith(join(root, ".gourd/skills"))) { unlinkSync(link); changes.push(`removed: ${relative(root, link)}`); }
+        }
+        removeIfEmpty(dir, root);
+      }
+      if (a.rule && readText(join(root, a.rule)) === cursorRule()) { unlinkSync(join(root, a.rule)); changes.push(`removed: ${a.rule}`); removeIfEmpty(dirname(join(root, a.rule)), root); }
+    }
   }
 
   // Git hooks.

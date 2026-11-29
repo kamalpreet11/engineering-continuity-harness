@@ -28,7 +28,7 @@ The person commits. A coding agent prepares the change, runs `gourd verify`, and
 
 ## Landing
 
-Branch → PR → CI green → **Rebase and merge**. History on `main` stays linear. Direct pushes to `main` are blocked by the pre-push hook and by branch protection.
+Branch → PR → checks green (CI when the project has the GitHub workflow, otherwise a full local `gourd verify`) → **Rebase and merge**. History on `main` stays linear. Direct pushes to `main` are blocked by the pre-push hook and by branch protection.
 
 ## Hooks
 

@@ -3,7 +3,7 @@
 
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs";
 import { copyTree, writeManaged, writeIfMissing, removeDir } from "../catalog/core/bin/lib/fsutil.mjs";
 import { saveManifest, suitesFor } from "../catalog/core/bin/lib/manifest.mjs";
 import { sync } from "../catalog/core/bin/lib/sync.mjs";
@@ -13,6 +13,8 @@ import { fetchSkill, sourceFor } from "../catalog/core/bin/lib/external.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const CATALOG = join(HERE, "../catalog");
+export const PACKAGE_ROOT = join(HERE, "..");
+export const HOME_FILE = ".gourd/local/bittergourd-home";
 // External skills every project gets (catalog/external-skills.yaml).
 export function defaultExternalSkills() {
   return parseYaml(readFileSync(join(CATALOG, "external-skills.yaml"), "utf8")).skills.map(({ why, ...s }) => s);
@@ -60,7 +62,7 @@ export function wantedSkills(manifest) {
   if (comps.has("web") || comps.has("mobile")) skills.push("gourd-e2e");
   for (const kind of new Set(manifest.modules.map((m) => m.kind))) skills.push(`gourd-${kind}`);
   if (manifest.modules.some((m) => KOTLIN_MOBILE_KINDS.includes(m.kind))) skills.push(...KOTLIN_MOBILE_SKILLS);
-  skills.push(`gourd-hosting-${manifest.hosting}`);
+  if (manifest.hosting !== "none") skills.push(`gourd-hosting-${manifest.hosting}`);
   return skills.sort();
 }
 
@@ -69,7 +71,7 @@ export function wantedGuides(manifest) {
   for (const kind of new Set(manifest.modules.map((m) => m.kind))) guides.push(kind);
   for (const s of suitesFor(manifest)) guides.push(s.name);
   if (manifest.modules.some((m) => m.database === "postgres")) guides.push("postgres");
-  guides.push(`hosting-${manifest.hosting}`);
+  if (manifest.hosting !== "none") guides.push(`hosting-${manifest.hosting}`);
   return guides;
 }
 
@@ -145,11 +147,38 @@ export function generate(root, manifest, { hooks = false, log = () => {} } = {})
     managed(`.gourd/modules/${kind}/module.yaml`, readFileSync(src, "utf8"));
   }
   for (const s of suitesFor(manifest)) managed(`.gourd/e2e/${s.name}.yaml`, readFileSync(catalogPath("e2e", `${s.name}.yaml`), "utf8"));
-  managed(`.gourd/providers/hosting/${manifest.hosting}/provider.yaml`, readFileSync(catalogPath("providers/hosting", manifest.hosting, "provider.yaml"), "utf8"));
+  if (manifest.hosting !== "none") managed(`.gourd/providers/hosting/${manifest.hosting}/provider.yaml`, readFileSync(catalogPath("providers/hosting", manifest.hosting, "provider.yaml"), "utf8"));
   managed(".gourd/providers/analytics/destinations.yaml", t.analyticsDestinations(manifest));
 
+  // Remember where this copy of Bittergourd lives, so gourd add and gourd
+  // upgrade can run it again before (or without) the npm package. It's
+  // machine-local: .gourd/local/ is gitignored. A run from the npx cache is
+  // not recorded, since that folder can disappear.
+  if (!/[\\/]_npx[\\/]/.test(PACKAGE_ROOT)) {
+    mkdirSync(join(root, ".gourd/local"), { recursive: true });
+    writeFileSync(join(root, HOME_FILE), PACKAGE_ROOT + "\n");
+  }
+
+  // A hosting target that was switched off or changed leaves nothing behind.
+  const guidesDir = join(root, ".gourd/guides");
+  const hostingDir = join(root, ".gourd/providers/hosting");
+  for (const f of existsSync(guidesDir) ? readdirSync(guidesDir) : []) {
+    if (f.startsWith("hosting-") && f.endsWith(".md") && f !== `hosting-${manifest.hosting}.md`) { removeDir(join(guidesDir, f)); log(`removed: .gourd/guides/${f}`); }
+  }
+  for (const d of existsSync(hostingDir) ? readdirSync(hostingDir) : []) {
+    if (d !== manifest.hosting) { removeDir(join(hostingDir, d)); log(`removed: .gourd/providers/hosting/${d}`); }
+  }
+  if (existsSync(hostingDir) && !readdirSync(hostingDir).length) removeDir(hostingDir);
+
   // CI is a gate, so it is managed too.
-  managed(".github/workflows/gourd.yml", t.ciWorkflow());
+  const workflow = join(root, ".github/workflows/gourd.yml");
+  if (manifest.ci === "github") managed(".github/workflows/gourd.yml", t.ciWorkflow());
+  else if (existsSync(workflow)) {
+    removeDir(workflow);
+    log("removed: .github/workflows/gourd.yml");
+    const dir = join(root, ".github/workflows");
+    if (!readdirSync(dir).length) removeDir(dir);
+  }
 
   // User-owned starting files.
   once("README.md", t.rootReadme(manifest));

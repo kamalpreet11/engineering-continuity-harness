@@ -8,7 +8,8 @@ import { readText, writeManaged } from "./fsutil.mjs";
 export const MANIFEST_PATH = ".gourd/manifest.yaml";
 export const COMPONENTS = ["web", "backend", "mobile"];
 export const AGENTS = ["claude", "codex", "cursor", "copilot"];
-export const HOSTING = ["caddy"];
+export const HOSTING = ["caddy", "none"];
+export const CI = ["github", "none"];
 export const ANALYTICS_KINDS = {
   product_events: "Product events (what users do in the app)",
   traffic: "Traffic (page views, sources, referrers)",
@@ -114,11 +115,21 @@ export function normalize(raw) {
   const dupes = names.filter((n, i) => names.indexOf(n) !== i);
   if (dupes.length) errors.push(`module names must be unique: ${[...new Set(dupes)].join(", ")}`);
 
-  const hosting = src.hosting || "caddy";
+  // Without an answer, projects that deploy something (web or backend) get
+  // Caddy; mobile-only projects get no hosting target.
+  const hosting = src.hosting || (modules.some((m) => m.component === "web" || m.component === "backend") ? "caddy" : "none");
   if (!HOSTING.includes(hosting)) errors.push(`hosting must be one of ${HOSTING.join(", ")} (more targets come later)`);
 
+  // CI is opt-in: without it, the checks run only in the local git hooks.
+  const ci = src.ci || "none";
+  if (!CI.includes(ci)) errors.push(`ci must be one of ${CI.join(", ")}`);
+
+  // analytics: true turns on every kind with the tool decided later; false or
+  // missing turns it off. A map sets a tool per kind.
   const analytics = {};
-  for (const [k, v] of Object.entries(src.analytics || {})) {
+  const rawAnalytics = src.analytics === true ? Object.fromEntries(Object.keys(ANALYTICS_KINDS).map((k) => [k, "later"])) : src.analytics || {};
+  if (typeof rawAnalytics !== "object") errors.push("analytics must be true, false, or a map of kind to tool");
+  for (const [k, v] of Object.entries(typeof rawAnalytics === "object" ? rawAnalytics : {})) {
     if (!ANALYTICS_KINDS[k]) { errors.push(`analytics: unknown kind "${k}" (use ${Object.keys(ANALYTICS_KINDS).join(", ")})`); continue; }
     analytics[k] = v === null || v === undefined || v === "" ? "later" : String(v);
   }
@@ -143,6 +154,7 @@ export function normalize(raw) {
       remote,
       modules,
       hosting,
+      ci,
       analytics,
       agents,
       skills,

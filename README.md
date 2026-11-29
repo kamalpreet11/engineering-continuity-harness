@@ -55,7 +55,7 @@ Every task follows the same loop, written down in the `gourd-task` skill and enf
 
 1. On a branch, never on `main` (pre-commit hook; Claude Code also blocks edits on `main`).
 2. A plan in `docs/plans/<slug>.md` (`gourd verify` fails without one once code changes).
-3. Tests first, confirmed red, then code until `gourd verify` is green.
+3. Tests first for every code change, UI or not, confirmed red, then code until `gourd verify` is green (`gourd tests-check` fails code changes that come without test changes).
 4. Wiki and architecture updated to the current state (`gourd docs-check`), an ADR for significant decisions, the tracking plan for new events (`gourd analytics-check`).
 5. The agent suggests a commit message; the person commits.
 6. Land through a PR with rebase-and-merge.
@@ -70,13 +70,14 @@ Every task follows the same loop, written down in the `gourd-task` skill and enf
 | `npx create-bittergourd [dir] --config answers.yaml` | Replay answers without prompts |
 | `.gourd/bin/gourd verify [--fast]` | Build and test every module, plus all gates |
 | `.gourd/bin/gourd docs-check` | Docs changed with the code; present tense; valid Mermaid |
+| `.gourd/bin/gourd tests-check` | Tests changed with the code, UI or not, unless the plan says why not |
 | `.gourd/bin/gourd analytics-check` | Tracking plan valid; every tracked event listed; no PII |
 | `.gourd/bin/gourd architecture-check` | Kotlin mobile: no ViewModel takes or imports a repository, data source or DAO |
 | `.gourd/bin/gourd doctor` | Tools on this machine, wiring in this repo, stale guides |
 | `.gourd/bin/gourd sync [--check]` | Re-apply AGENTS.md, adapters, skill links, hooks |
 | `.gourd/bin/gourd add <web\|backend\|mobile> [name]` | Add a module, asking only its questions |
 | `.gourd/bin/gourd remote <url>` | Add an empty remote as origin |
-| `.gourd/bin/gourd upgrade` | Refresh managed files; your docs and `skills/local/` stay |
+| `.gourd/bin/gourd upgrade` | The setup questions again with your current answers selected: change any, add parts, then everything is re-patched. `--yes` keeps every answer. Your docs, code and `skills/local/` stay |
 | `.gourd/bin/gourd skills [update\|restore] [name]` | Skills from other repos: check upstream, pull the latest, or put back the pinned commit |
 
 An answers file looks like this:
@@ -94,8 +95,9 @@ mobile:
   approach: kmp                # or native
   platforms: [android, ios]
   app_id: com.acme.notes
-analytics:
-  product_events: posthog      # or later
+hosting: caddy                 # or none
+ci: github                     # or none: checks stay in the local git hooks
+analytics: true                # or false, or one tool per kind (crashes: sentry)
 agents: [claude, codex]
 commit: true                   # create the scaffold commit
 push: true                     # push it to origin/main

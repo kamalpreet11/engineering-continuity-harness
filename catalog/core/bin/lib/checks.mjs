@@ -26,8 +26,14 @@ function lines(s) {
 }
 
 // Files changed on this branch (vs its base) plus uncommitted work.
+// In CI the checkout is a detached commit, so the branch name (and with it the plan)
+// comes from the environment: GOURD_BRANCH, or GitHub's GITHUB_HEAD_REF on pull requests.
+export function workBranch(root) {
+  return currentBranch(root) || process.env.GOURD_BRANCH || process.env.GITHUB_HEAD_REF || "";
+}
+
 export function changedFiles(root) {
-  const branch = currentBranch(root);
+  const branch = workBranch(root);
   const files = new Set();
   let base = process.env.GOURD_BASE || null;
   if (!base && hasCommits(root) && branch && !MAIN_BRANCHES.includes(branch)) {
@@ -60,6 +66,34 @@ function moduleChanges(manifest, files) {
   return out;
 }
 
+// Test sources across the stacks Bittergourd supports.
+const TEST_PATH = /(^|\/)(test|tests|__tests__|src\/(test|androidTest|commonTest|androidUnitTest|androidHostTest|iosTest|jvmTest|testFixtures)|[A-Za-z0-9]+Tests)\/|\.(test|spec)\.[cm]?[jt]sx?$|(Test|Tests|Spec)\.(kt|kts|java|swift)$/;
+export const isTestPath = (f) => TEST_PATH.test(f);
+
+// Tests first for every code change, UI or not: a change that touches module code must
+// touch tests too (unit, integration or end-to-end), unless the plan explains why not.
+export function testsCheck(root, manifest, changes = changedFiles(root)) {
+  const { branch, files } = changes;
+  const changed = moduleChanges(manifest, files);
+  const code = changed.filter((f) => !isTestPath(f));
+  const tests = [...changed.filter(isTestPath), ...files.filter((f) => f.startsWith("engineering/e2e/") && !f.endsWith("README.md"))];
+  if (!code.length) return { name: "tests", status: "pass", details: ["no code changes"] };
+  if (tests.length) return { name: "tests", status: "pass", details: [`${code.length} code file${code.length > 1 ? "s" : ""} changed with ${tests.length} test file${tests.length > 1 ? "s" : ""}`] };
+  const plan = branch && !MAIN_BRANCHES.includes(branch) ? planPath(branch) : null;
+  const fm = plan ? parseFrontmatter(readText(join(root, plan), "")).data : {};
+  if (fm.tests === "not-affected") {
+    const reason = String(fm.tests_reason || "").trim();
+    return reason
+      ? { name: "tests", status: "pass", details: [`code changed without tests; ${plan} says: ${reason}`] }
+      : { name: "tests", status: "fail", details: [`${plan} sets "tests: not-affected" without a tests_reason. Say in one sentence why no test can show this change, or write the test.`] };
+  }
+  return {
+    name: "tests",
+    status: "fail",
+    details: [`code changed (${code.length} file${code.length > 1 ? "s" : ""}, e.g. ${code[0]}) but no tests did. Every code change starts with a failing test, UI or not (gourd-tdd). If no test can show the change (a pure rename, build config), set "tests: not-affected" and a tests_reason in the plan.`],
+  };
+}
+
 export function planCheck(root, manifest, changes = changedFiles(root)) {
   const { branch, files } = changes;
   if (!branch) return { name: "plan", status: "skip", details: ["detached HEAD (CI): plan check runs on branches"] };
@@ -81,7 +115,7 @@ export function docsCheck(root, manifest, changes = changedFiles(root)) {
   let failed = false;
   const { branch, files } = changes;
 
-  const code = moduleChanges(manifest, files);
+  const code = moduleChanges(manifest, files).filter((f) => !isTestPath(f));   // test-only changes don't need doc updates
   const docs = files.filter((f) => DOC_DIRS.some((d) => f.startsWith(d)));
   if (code.length && !docs.length) {
     const plan = branch ? planPath(branch) : null;

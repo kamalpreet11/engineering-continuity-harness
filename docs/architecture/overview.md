@@ -22,7 +22,7 @@ flowchart LR
 | Manifest | Normalizes answers into modules; validates them; reads and writes `.gourd/manifest.yaml` | `catalog/core/bin/lib/manifest.mjs` |
 | Generator | Copies the wanted skills, guides, module kinds and providers; writes starting files once; removes managed skills no longer wanted | `src/generate.mjs`, `src/skeleton.mjs` |
 | Sync | Managed blocks in AGENTS.md and area pointers, per-agent adapters and skill links, the skills index, `core.hooksPath` | `catalog/core/bin/lib/sync.mjs` |
-| Gates | Plan, docs freshness and lint, tracking plan, Kotlin mobile architecture (ViewModels use use cases), wiring | `catalog/core/bin/lib/checks.mjs` |
+| Gates | Plan, tests changed with code, docs freshness and lint, tracking plan, Kotlin mobile architecture (ViewModels use use cases), wiring | `catalog/core/bin/lib/checks.mjs` |
 | External skills | Fetch skills from their own repos (humanizer), pin the commit, check upstream, update and restore | `catalog/core/bin/lib/external.mjs`, `catalog/external-skills.yaml` |
 | `gourd` CLI | verify, doctor, sync, skills, remote, guard, commit-msg; forwards add and upgrade to the package | `catalog/core/bin/gourd.mjs` |
 
@@ -47,3 +47,4 @@ A module kind is a folder in `catalog/modules/<kind>/` with `module.yaml` (where
 - [0003. Link humanizer from its repo](../adr/0003-link-humanizer-from-its-repo.md)
 - [0004. Layered skills for Kotlin mobile apps](../adr/0004-kotlin-mobile-architecture-skills.md)
 - [0005. ViewModels use use cases, never repositories](../adr/0005-viewmodels-use-use-cases.md)
+- [0006. Tests first for all code, checked by a gate](../adr/0006-tests-gate-for-all-code.md)

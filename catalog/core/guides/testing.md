@@ -18,7 +18,8 @@ Most tests are unit tests. Every acceptance criterion has at least one test, and
 
 ## Rules
 
-- Tests are written first and seen to fail (gourd-tdd).
+- Tests are written first and seen to fail, for every code change: backend, data, domain, libraries, migrations, bug fixes and UI alike (gourd-tdd). UI work adds an end-to-end flow; it doesn't replace the unit and integration tests.
+- `gourd verify` checks it: module code that changes without any test changing fails the `tests` gate, unless the plan sets `tests: not-affected` with a `tests_reason`.
 - A test name says the behaviour: `rejects_share_link_after_expiry`, not `test2`.
 - One reason to fail per test. Arrange, act, assert.
 - No sleeps. Wait for a condition.

@@ -11,10 +11,11 @@ import { resolve, join } from "node:path";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createPrompter } from "../src/prompts.mjs";
-import { runWizard, askRemote, askComponentFollowUps } from "../src/wizard.mjs";
+import { runWizard, runUpgradeWizard, askRemote, askComponentFollowUps } from "../src/wizard.mjs";
 import { generate, mergeExternalSkills, VERSION } from "../src/generate.mjs";
+import { opening, intro } from "../src/banner.mjs";
 import { upstreamCommit, sourceFor } from "../catalog/core/bin/lib/external.mjs";
-import { kindLabel } from "../src/skeleton.mjs";
+import { kindLabel, analyticsLabel } from "../src/skeleton.mjs";
 import { normalize, loadManifest, saveManifest, modulesFor, defaultAppId, COMPONENTS, MANIFEST_PATH } from "../catalog/core/bin/lib/manifest.mjs";
 import { parseYaml } from "../catalog/core/bin/lib/yaml.mjs";
 import { readText } from "../catalog/core/bin/lib/fsutil.mjs";
@@ -28,6 +29,7 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--config" || a === "-c") out.config = argv[++i];
     else if (a === "--yes" || a === "-y") out.yes = true;
+    else if (a === "--ask") out.ask = true;
     else if (a === "--help" || a === "-h") out.help = true;
     else if (a === "--version" || a === "-v") out.version = true;
     else out._.push(a);
@@ -45,7 +47,10 @@ function which(cmd) {
 function preflight(say) {
   if (!hasGit()) stop("git is required and was not found on PATH. Install git and run again.");
   const missing = [["node", "web and backend"], ["docker", "the local stack"], ["java", "Android builds"], ["maestro", "mobile E2E"]].filter(([c]) => !which(c));
-  if (missing.length) say(`Not found (you can install these later; \`gourd doctor\` checks again): ${missing.map(([c, w]) => `${c} (${w})`).join(", ")}`);
+  if (missing.length) {
+    say(`  Not installed on this machine: ${missing.map(([c, w]) => `${c} (${w})`).join(", ")}.`);
+    say("  That's fine for setup. `gourd doctor` checks again later.\n");
+  }
 }
 
 function checkDirectory(dir) {
@@ -78,9 +83,9 @@ function summary(say, m) {
   say(`  Project:   ${m.project.name} (${m.project.slug})`);
   say(`  Remote:    ${m.remote || "none yet (add later with gourd remote <url>)"}`);
   for (const x of m.modules) say(`  Module:    ${x.name}: ${kindLabel(x.kind)} at ${x.path}/${x.database && x.database !== "none" ? `, ${x.database}` : ""}${x.app_id ? `, ${x.app_id}` : ""}`);
-  say(`  Hosting:   ${m.hosting === "caddy" ? "self-hosted, Docker Compose + Caddy" : m.hosting}`);
-  const a = Object.entries(m.analytics);
-  say(`  Analytics: ${a.length ? a.map(([k, v]) => `${k} → ${v}`).join(", ") : "none"}`);
+  say(`  Hosting:   ${m.hosting === "caddy" ? "self-hosted, Docker Compose + Caddy" : m.hosting === "none" ? "none for now" : m.hosting}`);
+  say(`  CI:        ${m.ci === "github" ? "GitHub Actions runs gourd verify on every pull request" : "local only, in the git hooks"}`);
+  say(`  Analytics: ${analyticsLabel(m)}`);
   say(`  Agents:    ${m.agents.join(", ")}`);
   for (const s of m.skills) say(`  Skill:     ${s.name} from ${s.source.replace(/^https:\/\//, "")}${s.required ? " (required)" : ""}`);
   say("");
@@ -92,12 +97,13 @@ function verifySkeleton(dir, say) {
   if (r.status !== 0) stop(`The generated project failed \`gourd verify\`. This is a Bittergourd bug; please report it.\n${r.stderr}`);
 }
 
-function protectBranch(dir, say) {
+function protectBranch(dir, say, ci) {
   const url = git(["remote", "get-url", "origin"], dir, { allowFail: true }).out;
   const m = /github\.com[:/]([^/]+)\/(.+?)(\.git)?$/.exec(url);
   if (!m) { say("Branch protection is only automated for GitHub remotes."); return; }
   const body = JSON.stringify({
-    required_status_checks: { strict: true, contexts: ["verify"] },
+    // The verify status check only exists when the GitHub workflow does.
+    required_status_checks: ci === "github" ? { strict: true, contexts: ["verify"] } : null,
     enforce_admins: false,
     required_pull_request_reviews: { required_approving_review_count: 0 },
     restrictions: null,
@@ -106,7 +112,7 @@ function protectBranch(dir, say) {
     allow_deletions: false,
   });
   const r = spawnSync("gh", ["api", "-X", "PUT", `repos/${m[1]}/${m[2]}/branches/main/protection`, "--input", "-"], { input: body, encoding: "utf8" });
-  say(r.status === 0 ? "Protected main: PRs required, linear history, verify must pass." : `Couldn't protect main: ${(r.stderr || "").trim()}`);
+  say(r.status === 0 ? `Protected main: PRs required, linear history${ci === "github" ? ", verify must pass" : ""}.` : `Couldn't protect main: ${(r.stderr || "").trim()}`);
 }
 
 async function create(opts) {
@@ -115,7 +121,8 @@ async function create(opts) {
   const p = createPrompter();
   const say = p.say;
   try {
-    say(`create-bittergourd v${VERSION}`);
+    say(opening({ version: VERSION }));
+    if (interactive) say(intro({ color: Boolean(process.stdout.isTTY && !process.env.NO_COLOR) }));
     preflight(say);
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     checkDirectory(dir);
@@ -175,8 +182,8 @@ async function create(opts) {
     }
 
     if (pushed && which("gh") && /github\.com/.test(manifest.remote || "")) {
-      const protect = interactive ? await p.confirm("Protect main on GitHub (PRs required, linear history, verify must pass)?") : raw.protect === true;
-      if (protect) protectBranch(dir, say);
+      const protect = interactive ? await p.confirm(`Protect main on GitHub (PRs required, linear history${manifest.ci === "github" ? ", verify must pass" : ""})?`) : raw.protect === true;
+      if (protect) protectBranch(dir, say, manifest.ci);
     }
 
     say(`\nDone. Next:\n  cd ${opts._[0] || "."}\n  .gourd/bin/gourd doctor\n  Open your coding agent and describe the first task. It will branch, plan, and test first on its own.`);
@@ -219,13 +226,80 @@ async function add(opts) {
   }
 }
 
-function upgrade() {
+// Settings added after a project was set up are missing from its manifest.
+// Read them from the project as it is, never from today's defaults, so an
+// upgrade can't quietly change what the project does. Each new setting, or
+// any breaking change, gets its line here.
+function migrate(dir, raw) {
+  const filled = [];
+  const next = { ...raw };
+  if (next.ci === undefined) {
+    next.ci = existsSync(join(dir, ".github/workflows/gourd.yml")) ? "github" : "none";
+    filled.push(`ci: ${next.ci} (new setting; ${next.ci === "github" ? "your GitHub workflow is kept" : "no GitHub workflow found"})`);
+  }
+  if (next.hosting === undefined) {
+    next.hosting = existsSync(join(dir, ".gourd/providers/hosting/caddy")) ? "caddy" : "none";
+    filled.push(`hosting: ${next.hosting} (read from the project)`);
+  }
+  return { raw: next, filled };
+}
+
+function describe(m) {
+  return {
+    Modules: m.modules.map((x) => `${x.name} (${kindLabel(x.kind)})`).join(", "),
+    Hosting: m.hosting === "caddy" ? "self-hosted, Docker Compose + Caddy" : "none for now",
+    CI: m.ci === "github" ? "GitHub Actions" : "local only",
+    Analytics: analyticsLabel(m),
+    Agents: m.agents.join(", "),
+  };
+}
+
+async function upgrade(opts) {
   const dir = process.cwd();
-  const manifest = loadManifest(dir);
-  if (!manifest) stop("No .gourd/manifest.yaml here.");
-  const from = manifest.harness?.version;
-  generate(dir, manifest, { hooks: true, log: (l) => console.log(`  ${l}`) });
-  console.log(`Harness ${from === VERSION ? `refreshed at v${VERSION}` : `upgraded v${from} → v${VERSION}`}. Your docs and .gourd/skills/local/ were not touched.`);
+  const stored = loadManifest(dir);
+  if (!stored) stop("No .gourd/manifest.yaml here.");
+  const from = stored.harness?.version;
+  const { raw, filled } = migrate(dir, stored);
+  const { manifest: current, errors } = normalize(raw);
+  if (errors.length) stop(`.gourd/manifest.yaml has problems:\n  - ${errors.join("\n  - ")}`);
+
+  // In a terminal, upgrade is the wizard again with today's answers selected.
+  // --yes, or no terminal (scripts, CI), keeps every answer.
+  const ask = !opts.yes && (opts.ask || process.stdin.isTTY);
+  const p = createPrompter();
+  try {
+    p.say(opening({ version: VERSION }));
+    p.say(from === VERSION ? `  Refreshing ${current.project.name} at v${VERSION}.\n` : `  Upgrading ${current.project.name} from v${from || "?"} to v${VERSION}.\n`);
+    if (filled.length) p.say(`  Filled in from the project:\n${filled.map((f) => `    ${f}`).join("\n")}\n`);
+
+    let next = current;
+    if (ask) {
+      const a = await runUpgradeWizard(p, current);
+      const added = a.added.flatMap(({ component, follow }) => {
+        if (component === "mobile" && !follow.app_id) follow.app_id = defaultAppId(current.project.slug);
+        return modulesFor(component, follow, component);
+      });
+      const out = normalize({ ...current, modules: [...current.modules, ...added], hosting: a.hosting, ci: a.ci, analytics: a.analytics, agents: a.agents });
+      if (out.errors.length) stop(`Those answers have problems:\n  - ${out.errors.join("\n  - ")}`);
+      next = out.manifest;
+    }
+    next.skills = mergeExternalSkills(next.skills);
+
+    const before = describe(current), after = describe(next);
+    const changes = Object.keys(after).filter((k) => before[k] !== after[k]);
+    p.say("\nChanges");
+    if (!changes.length) p.say("  None. The harness files are refreshed to this version.");
+    for (const k of changes) p.say(`  ${k.padEnd(10)} ${before[k]}  →  ${after[k]}`);
+    p.say("  Your docs, code and .gourd/skills/local/ are never touched.\n");
+    if (ask && !(await p.confirm("Apply?"))) stop("Nothing was changed.");
+
+    generate(dir, next, { hooks: true, log: (l) => p.say(`  ${l}`) });
+    p.say(`\nHarness ${from === VERSION ? `refreshed at v${VERSION}` : `upgraded v${from} → v${VERSION}`}.`);
+    if (changes.includes("Modules")) p.say("New parts were added. Record the decision with the gourd-adr skill, and update docs/architecture/overview.md.");
+    if (changes.length) p.say("Review the starting docs (docs/wiki, docs/adr) for anything these changes make out of date; gourd-docs can do it.");
+  } finally {
+    p.close();
+  }
 }
 
 const HELP = `create-bittergourd v${VERSION}
@@ -233,7 +307,8 @@ const HELP = `create-bittergourd v${VERSION}
   create-bittergourd [dir]                   run the wizard in an empty folder
   create-bittergourd [dir] --config a.yaml   replay answers without prompts
   create-bittergourd add <component> [name]  add web, backend or mobile to a project
-  create-bittergourd upgrade                 refresh the managed harness files
+  create-bittergourd upgrade                 the wizard again, with today's answers selected; then refresh
+  create-bittergourd upgrade --yes           keep every answer and refresh the harness files
 `;
 
 const opts = parseArgs(process.argv.slice(2));
@@ -241,7 +316,7 @@ try {
   if (opts.help) process.stdout.write(HELP);
   else if (opts.version) console.log(VERSION);
   else if (opts._[0] === "add") await add(opts);
-  else if (opts._[0] === "upgrade") upgrade();
+  else if (opts._[0] === "upgrade") await upgrade(opts);
   else await create(opts);
 } catch (e) {
   if (e instanceof Stop || e.code === "REMOTE_NOT_EMPTY") {

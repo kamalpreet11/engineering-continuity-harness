@@ -63,7 +63,7 @@ Guides for people are in [docs/wiki](docs/wiki/getting-started.md). The current 
 
 export function gitignore(m) {
   const comps = new Set(m.modules.map((x) => x.component));
-  const lines = ["# Secrets: commit only .env.example files", ".env", ".env.*", "!.env.example", "", "# Local analytics events", ".gourd/local/", "", ".DS_Store", ".idea/", ".vscode/*", "!.vscode/extensions.json", "*.log"];
+  const lines = ["# Secrets: commit only .env.example files", ".env", ".env.*", "!.env.example", "", "# Machine-local files: analytics events, where Bittergourd lives", ".gourd/local/", "", ".DS_Store", ".idea/", ".vscode/*", "!.vscode/extensions.json", "*.log"];
   if (comps.has("web") || comps.has("backend")) lines.push("", "# Node", "node_modules/", "dist/", "build/", ".next/", "coverage/", "playwright-report/", "test-results/");
   if (comps.has("mobile")) lines.push("", "# Mobile", ".gradle/", "**/build/", "local.properties", "*.iml", ".kotlin/", "DerivedData/", "*.xcuserstate", "xcuserdata/", "Pods/", "*.keystore", "*.jks");
   return lines.join("\n") + "\n";
@@ -105,7 +105,6 @@ export function adr0002(m) {
     const extra = [x.database && x.database !== "none" ? `database: ${x.database}` : null, x.platforms ? `platforms: ${x.platforms.join(", ")}` : null].filter(Boolean).join("; ");
     return `- \`${x.name}\`: ${kindLabel(x.kind)}${extra ? ` (${extra})` : ""}`;
   });
-  const analytics = Object.entries(m.analytics);
   return `---
 status: accepted
 date: ${today()}
@@ -120,14 +119,30 @@ The project was set up with Bittergourd. These choices were made in the setup wi
 ## Decision
 
 ${lines.join("\n")}
-- Hosting: ${m.hosting === "caddy" ? "self-hosted, Docker Compose behind Caddy" : m.hosting}
-- Analytics: ${analytics.length ? analytics.map(([k, v]) => `${k} → ${v}`).join(", ") : "none chosen yet"}
+- Hosting: ${hostingLabel(m)}
+- CI: ${m.ci === "github" ? "GitHub Actions runs \`gourd verify\` on every pull request" : "none; the checks run locally in the git hooks"}
+- Analytics: ${analyticsLabel(m)}
 - Environments: ${m.envs.join(", ")}
 
 ## Consequences
 
 Each module follows its guide in \`.gourd/guides/\`. A change to any of these choices needs a new ADR that supersedes this one.
 `;
+}
+
+export function analyticsLabel(m) {
+  const a = Object.entries(m.analytics);
+  if (!a.length) return "off";
+  const chosen = a.filter(([, v]) => v !== "later");
+  const kinds = a.length === Object.keys(ANALYTICS_KINDS).length ? "all kinds" : a.map(([k]) => k.replace("_", " ")).join(", ");
+  if (!chosen.length) return `on for ${kinds}; tools chosen later`;
+  return `on for ${kinds}; ${chosen.map(([k, v]) => `${k.replace("_", " ")} → ${v}`).join(", ")}${chosen.length < a.length ? ", the rest later" : ""}`;
+}
+
+export function hostingLabel(m) {
+  if (m.hosting === "caddy") return "self-hosted, Docker Compose behind Caddy";
+  if (m.hosting === "none") return "none chosen yet";
+  return m.hosting;
 }
 
 export function architecture(m) {
@@ -150,7 +165,7 @@ ${[...nodes, ...edges].join("\n")}
 | --- | --- | --- |
 ${m.modules.map((x) => `| ${x.name} | ${kindLabel(x.kind)} | \`${x.path}/\` |`).join("\n")}
 
-Every environment (${m.envs.join(", ")}) runs the same artifacts. Hosting follows the contract in \`.gourd/providers/hosting/${m.hosting}/provider.yaml\`.
+Every environment (${m.envs.join(", ")}) runs the same artifacts. ${m.hosting === "none" ? "No hosting target is chosen yet; when something needs deploying, pick one and record it in an ADR." : `Hosting follows the contract in \`.gourd/providers/hosting/${m.hosting}/provider.yaml\`.`}
 `;
 }
 
@@ -186,7 +201,7 @@ export function wikiEnvironments(m) {
 | Staging | A mirror of production with seeded test data | After each merge to \`main\` |
 | Production | Only builds that passed staging | Smoke checks after each deploy |
 
-Configuration for each one is in \`engineering/infra/<env>/\`. Only \`.env.example\` files are committed. Real secrets live in the CI secret store and on the server.
+Configuration for each one is in \`engineering/infra/<env>/\`. Only \`.env.example\` files are committed. Real secrets live outside the repo, in ${m.ci === "github" ? "GitHub's secret store" : "a secret store"} and on the server.
 ${m.modules.some((x) => x.component === "mobile") ? "\nMobile apps build one flavour per environment, each with its own app ID, so all three install side by side.\n" : ""}`;
 }
 
@@ -194,7 +209,7 @@ export function wikiRunningTests(m) {
   const suites = suitesFor(m);
   return `# Running tests
 
-\`.gourd/bin/gourd verify\` runs everything: each module's build and unit tests, the end-to-end suites, and the docs and analytics checks. \`--fast\` skips the end-to-end suites; the pre-push hook uses it.
+\`.gourd/bin/gourd verify\` runs everything: each module's build and unit tests, the end-to-end suites, and the docs and analytics checks. \`--fast\` skips the end-to-end suites; the pre-push hook uses it.${m.ci === "github" ? " On every pull request, GitHub Actions runs the full \`gourd verify\` again." : " There is no CI, so run the full \`gourd verify\` before you merge."}
 
 Unit and integration tests live inside each module. End-to-end tests live in \`engineering/e2e/\`:
 
@@ -226,7 +241,7 @@ export function analyticsDestinations(m) {
   const body = Object.keys(m.analytics).length
     ? Object.fromEntries(Object.entries(m.analytics).map(([k, v]) => [k, { destination: v, label: ANALYTICS_KINDS[k] }]))
     : {};
-  return "# Where each kind of analytics goes. \"later\" means events go to the local file only.\n" + stringifyYaml({ local: ".gourd/local/events.jsonl", staging: "none", kinds: body });
+  return "# Where each kind of analytics goes. \"later\" means events go to the local file only.\n# To choose a tool, set it per kind under analytics in .gourd/manifest.yaml and run\n# .gourd/bin/gourd upgrade. No kinds listed means analytics is off.\n" + stringifyYaml({ local: ".gourd/local/events.jsonl", staging: "none", kinds: body });
 }
 
 export function moduleReadme(x) {
@@ -246,11 +261,16 @@ export function suiteReadme(s) {
 
 export function infraReadme(env, m) {
   const text = {
-    local: "Everything runs on your machine. Services start with Docker Compose; apps run in a browser, emulator or simulator.",
+    local: m.hosting === "caddy" || m.modules.some((x) => x.database === "postgres")
+      ? "Everything runs on your machine. Services start with Docker Compose; apps run in a browser, emulator or simulator."
+      : "Everything runs on your machine. Apps run in a browser, emulator or simulator.",
     staging: "A mirror of production with seeded test data. Every merge to `main` deploys here and runs the end-to-end suites against it.",
     production: "Only builds that passed staging. Deploys promote the staging artifact; production never gets a fresh build.",
   }[env];
-  return `# ${env[0].toUpperCase() + env.slice(1)}\n\n${text}\n\nHosting: ${m.hosting === "caddy" ? "Docker Compose behind Caddy. See `.gourd/guides/hosting-caddy.md`." : m.hosting}\n`;
+  const hosting = m.hosting === "caddy"
+    ? "Docker Compose behind Caddy. See `.gourd/guides/hosting-caddy.md`."
+    : "none chosen yet. When something needs deploying, pick a target and record it in an ADR.";
+  return `# ${env[0].toUpperCase() + env.slice(1)}\n\n${text}\n\nHosting: ${hosting}\n`;
 }
 
 export function envExample(env, m) {
@@ -309,5 +329,6 @@ jobs:
         run: .gourd/bin/gourd verify
         env:
           GOURD_BASE: \${{ github.event.pull_request.base.sha }}
+          GOURD_BRANCH: \${{ github.head_ref }}
 `;
 }

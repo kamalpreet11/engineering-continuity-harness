@@ -10,7 +10,7 @@ import { loadManifest, suitesFor } from "./lib/manifest.mjs";
 import { parseYaml } from "./lib/yaml.mjs";
 import { readText } from "./lib/fsutil.mjs";
 import { sync } from "./lib/sync.mjs";
-import { planCheck, docsCheck, analyticsCheck, architectureCheck, changedFiles } from "./lib/checks.mjs";
+import { planCheck, docsCheck, testsCheck, analyticsCheck, architectureCheck, changedFiles } from "./lib/checks.mjs";
 import { doctor } from "./lib/doctor.mjs";
 import { git, currentBranch, repoRoot, probeRemote, remoteHint, MAIN_BRANCHES } from "./lib/git.mjs";
 import { checkCommitMessage } from "./lib/commit.mjs";
@@ -86,6 +86,7 @@ function verify() {
 
   const changes = changedFiles(ROOT);
   results.push(planCheck(ROOT, manifest, changes));
+  results.push(testsCheck(ROOT, manifest, changes));
   results.push(docsCheck(ROOT, manifest, changes));
   results.push(analyticsCheck(ROOT));
   results.push(architectureCheck(ROOT, manifest));
@@ -178,11 +179,24 @@ function skills(sub = "status", name) {
 // add / upgrade need the catalog, which lives in the create-bittergourd package.
 function forward(sub) {
   const manifest = manifestOrDie();
-  const home = process.env.BITTERGOURD_HOME;
+  // Where to find Bittergourd: BITTERGOURD_HOME, then the copy that set this
+  // project up on this machine, then npm.
+  const recorded = readText(join(ROOT, ".gourd/local/bittergourd-home"), "").trim();
+  const wizard = (dir) => dir && existsSync(join(dir, "bin/create-bittergourd.mjs")) ? join(dir, "bin/create-bittergourd.mjs") : null;
+  const env = process.env.BITTERGOURD_HOME;
+  if (env && !wizard(env)) { console.error(`BITTERGOURD_HOME is ${env}, but there's no bin/create-bittergourd.mjs there.`); process.exit(1); }
+  const local = wizard(env) || wizard(recorded);
+  if (local) {
+    const r = spawnSync(process.execPath, [local, sub, ...args], { cwd: ROOT, stdio: "inherit" });
+    process.exit(r.status ?? 1);
+  }
   const version = manifest.harness?.version || "latest";
-  const r = home
-    ? spawnSync(process.execPath, [join(home, "bin/create-bittergourd.mjs"), sub, ...args], { cwd: ROOT, stdio: "inherit" })
-    : spawnSync("npx", ["--yes", `create-bittergourd@${sub === "upgrade" ? "latest" : version}`, sub, ...args], { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
+  const r = spawnSync("npx", ["--yes", `create-bittergourd@${sub === "upgrade" ? "latest" : version}`, sub, ...args], { cwd: ROOT, stdio: "inherit", shell: process.platform === "win32" });
+  if (r.status !== 0) {
+    console.error(`\nCouldn't run create-bittergourd from npm.${recorded ? ` The copy that set this project up (${recorded}) is gone.` : ""}`);
+    console.error("If you have Bittergourd checked out, point to it once and it's remembered:");
+    console.error(`  BITTERGOURD_HOME=/path/to/bittergourd .gourd/bin/gourd ${sub}`);
+  }
   process.exit(r.status ?? 1);
 }
 
@@ -190,13 +204,14 @@ const HELP = `gourd: Bittergourd harness CLI
 
   verify [--fast]     every module builds and tests pass, plus all gates
   docs-check          docs match the code, and wiki/architecture stay present tense
+  tests-check         code changes come with test changes (TDD for all code, UI or not)
   analytics-check     tracking plan is valid and covers every tracked event
   architecture-check  Kotlin mobile rules: ViewModels use use cases, never repositories
   doctor              tools on this machine, wiring in this repo, stale guides
   sync [--check]      re-apply AGENTS.md, adapters, skill links and git hooks
   remote <url>        add an empty remote as origin
   add <component> [name]   add web, backend or mobile (asks only its questions)
-  upgrade             refresh managed skills, guides and gates
+  upgrade [--yes]     the setup questions again, answers kept; refresh skills, guides and gates
   skills [status]     skills from other repos (humanizer, ...) and whether upstream has changed
   skills update [name]    pull the latest commit of those skills
   skills restore [name]   put back the pinned commit (undo local edits)
@@ -207,6 +222,7 @@ const HELP = `gourd: Bittergourd harness CLI
 switch (cmd) {
   case "verify": verify(); break;
   case "docs-check": printCheck(docsCheck(ROOT, manifestOrDie())); break;
+  case "tests-check": printCheck(testsCheck(ROOT, manifestOrDie())); break;
   case "analytics-check": printCheck(analyticsCheck(ROOT)); break;
   case "architecture-check": printCheck(architectureCheck(ROOT, manifestOrDie())); break;
   case "doctor": {

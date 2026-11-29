@@ -2,7 +2,7 @@
 
 As of Nov 28, 2026. Live, editable version: https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr (if the two differ, the live doc wins). The Nov 28 changes below are in this copy only until the live doc is updated.
 
-Code: v0.1.0 is on branch `feat/bittergourd` of `kamalpreet11/engineering-continuity-harness`, replacing the old continuity-harness. `npm test` runs the end-to-end simulation (12 scenarios, 175 checks).
+Code: v0.1.0 is on branch `feat/bittergourd` of `kamalpreet11/engineering-continuity-harness`, replacing the old continuity-harness. `npm test` runs the end-to-end simulation (12 scenarios, 183 checks).
 
 ## Overview
 
@@ -42,7 +42,7 @@ Most of the shape is decided. Release and landing are still proposals. Each sect
 | Backend stack | Decided | TypeScript first; Go, Rust and Spring later |
 | Mobile stack | Decided | Native, or KMP + Compose Multiplatform; React Native later |
 | E2E testing | Decided | Playwright for web, Maestro for mobile, both headless |
-| Hosting | Decided | Self-hosted with Caddy in v1; AWS later |
+| Hosting | Decided | Self-hosted with Caddy in v1, or none; AWS later |
 | Analytics | Decided | Contract and criteria; user picks the destination |
 | Task loop | Decided | Branch, plan, TDD, all green, suggest commit, rebase to land |
 | Landing mechanics | Proposed | PR with "Rebase and merge" so CI gates main |
@@ -77,15 +77,18 @@ The wizard asks only what it needs, and each answer decides which questions come
 4. **Follow-ups for each component picked:**
    - Web: framework, React + Vite or Next.js.
    - Backend: TypeScript in v1. Go, Rust and Spring are later module kinds. Database: Postgres or none.
-   - Mobile: native or KMP + Compose Multiplatform. Platforms: Android, iOS or both. App ID (`com.acme.notes`).
-5. **Hosting target.** Self-hosted with Caddy in v1. The choice is shown even with one option, so the shape is clear.
-6. **Analytics.** Which kinds the project needs, and where each one goes (or "decide later").
-7. **Coding agents to support** (multi-select): Claude Code, Codex, Cursor, Copilot. This decides which adapters get installed.
-8. **Summary screen.** Every choice and the modules it creates. Confirm, then generate.
+   - Mobile: one multi-select of Android (native), iOS (native), or Android + iOS with Kotlin Multiplatform (KMP can't be combined with a native app). App ID (`com.acme.notes`).
+5. **Hosting target.** Self-hosted with Caddy, or none. None is the default when the project has no web app or backend, as with a mobile-only project; it installs no hosting skill, guide or provider. A target can be added or removed later with `gourd upgrade`.
+6. **CI.** Run the checks on GitHub Actions too? Yes (for CI/CD) writes `.github/workflows/gourd.yml`, which runs `gourd verify` on every pull request; No keeps the checks in the local git hooks only, and the land skill runs the full `gourd verify` before merging instead of waiting for CI. Yes is the default only when the remote is on GitHub. Recorded as `ci: github | none`; `gourd upgrade` adds or removes the workflow when the answer changes.
+7. **Analytics.** One yes/no question, with a short note on why it matters. Yes turns on every kind below with the tool decided later, so nobody has to name a vendor on day one; the user and their agent pick tools when the first feature needs them. No leaves analytics off, and the agent adds no tracking until the user turns it on.
+8. **Coding agents to support** (multi-select): Claude Code, Codex, Cursor, Copilot. This decides which adapters get installed.
+9. **Summary screen.** Every choice and the modules it creates. Confirm, then generate.
 
-Release model and CI are defaults, not questions: tags on main and GitHub Actions.
+The release model is a default, not a question: tags on main.
 
-**The manifest.** Every answer is saved to `.gourd/manifest.yaml`, which is committed and is the single source of truth. `gourd upgrade` regenerates from it instead of asking again. `create-bittergourd --config answers.yaml` replays the answers without prompts, which also lets the wizard test itself. `gourd add mobile` on a web-only project asks only the mobile follow-ups.
+**The manifest.** Every answer is saved to `.gourd/manifest.yaml`, which is committed and is the single source of truth. `gourd upgrade` runs the wizard again with the manifest's answers selected, so any decision can be changed and everything is re-patched; enter keeps an answer, `--yes` keeps them all (and is what runs without a terminal). Parts can be added there but not removed, and an existing part keeps its stack. Changes are listed before anything is written.
+
+**New settings and breaking changes.** A manifest from an older version lacks the settings added since. Upgrade fills each one in from the project as it is, never from today's default, and says so: a project with a GitHub workflow gets `ci: github`. Each new setting or breaking change adds one rule to that step, so upgrading never quietly changes what a project does. `create-bittergourd --config answers.yaml` replays the answers without prompts, which also lets the wizard test itself. `gourd add mobile` on a web-only project asks only the mobile follow-ups.
 
 ## Repository layout
 
@@ -154,7 +157,8 @@ CLAUDE.md contains only `@AGENTS.md`, because Claude Code doesn't read AGENTS.md
 **Gates enforce, skills guide.** Any rule that matters is checked by something the agent can't skip:
 
 - **Git hooks:** pre-commit blocks commits on `main`; commit-msg enforces Conventional Commits; pre-push blocks pushes to `main` and runs `gourd verify --fast`.
-- **CI:** `gourd verify` on every PR and on main: build, unit tests, E2E, plan, docs and tracking-plan checks.
+- **The tests gate:** module code that changes without any test changing fails `gourd verify`, for UI and non-UI work alike, unless the plan sets `tests: not-affected` with a `tests_reason`. In CI the branch name (and so the plan) comes from `GOURD_BRANCH` / `GITHUB_HEAD_REF`.
+- **CI (opt-in):** with `ci: github`, `gourd verify` runs on every PR and on main: build, unit tests, E2E, plan, docs and tracking-plan checks. Without it, the same checks run in the local hooks.
 - **The `gourd` CLI:** `verify`, `docs-check`, `analytics-check`, `doctor`, `sync`, `remote`, `add`, `upgrade`.
 
 **Adapters** add agent-specific extras that call the same gates: a Claude Code PreToolUse hook that blocks edits on `main` before they happen (plus "ask" permissions for `git commit` and `git push`), a Cursor rule, Copilot instructions, and links from each agent's skills folder into `.gourd/skills/`. Only the Claude adapter's hook has been exercised (by simulated payloads); the other agents' folders follow their documented locations and are untested against the real tools.
@@ -173,7 +177,7 @@ The harness ships its process as skills in the open SKILL.md format, which Claud
 | --- | --- |
 | `gourd-task` | Any new task starts. Checks the branch and routes to the next step. |
 | `gourd-plan` | There's no plan in `docs/plans/`. Writes one from the template with acceptance criteria and a test list. |
-| `gourd-tdd` | Implementing. Red first, then green, with `gourd verify` as the bar. |
+| `gourd-tdd` | Implementing any code, UI or not. Red first, then green, with `gourd verify` as the bar; a table names the first test for each kind of change. |
 | `gourd-e2e` | The task touches UI. Maestro and Playwright conventions: tags, env vars, test IDs. |
 | `gourd-docs` | Code has changed. Updates the wiki and architecture to current state, with Mermaid and the writing rules. |
 | `gourd-adr` | A decision is architecturally significant. New ADR, superseding rather than editing old ones. |
@@ -274,7 +278,7 @@ Every task follows the same loop, and nothing reaches `main` until every module 
 flowchart LR
     A[Start task<br/>gourd-task skill] --> B[On a branch<br/>never on main]
     B --> C[Plan ready<br/>write if missing]
-    C --> D[Tests first<br/>E2E flow if UI]
+    C --> D[Tests first<br/>for all code; E2E too if UI]
     D --> E[Confirm red<br/>tests fail first]
     E --> F[Implement<br/>make tests pass]
     F --> G{Verify green?}
@@ -286,7 +290,7 @@ flowchart LR
 
 1. **On a branch.** The agent checks first; the pre-commit hook blocks commits on `main`.
 2. **Plan ready.** If the user gave a plan, use it. Otherwise write one in `docs/plans/` with acceptance criteria, a test list and the analytics events.
-3. **Tests first.** For UI work, write the Maestro or Playwright flow first, then the unit tests. Run them and confirm they fail.
+3. **Tests first, for every code change.** Write the tests from the plan's test list before the code, whatever the work is: unit tests for rules and use cases, integration tests for endpoints, databases and HTTP, a migration test for schema changes, and a reproducing test for a bug fix. For UI work, also write the Maestro or Playwright flow first. Run them and confirm they fail for the expected reason. `gourd verify` fails a change that touches code without touching tests, unless the plan sets `tests: not-affected` with a reason.
 4. **Implement** until `gourd verify` passes: every module builds, and the unit and E2E tests pass locally.
 5. **Update docs:** wiki and architecture to the current state, a new ADR if a significant decision was made, and the tracking plan if events changed.
 6. **Suggest the commit.** Say the code is ready and needs committing, and suggest a message. Never offer to commit.
@@ -300,7 +304,7 @@ The docs always describe the system as it is now, written for humans. **Decided*
 
 | Doc | Lives in | Rule |
 | --- | --- | --- |
-| Plan | `docs/plans/<slug>.md` | One per task, with acceptance criteria, a test list and the analytics events |
+| Plan | `docs/plans/<slug>.md` | One per task, with acceptance criteria, a test list covering every criterion (UI or not) and the analytics events |
 | Wiki | `docs/wiki/` | For humans: getting started, environments, running tests, release. Present tense only |
 | Architecture | `docs/architecture/` | Current system design, with Mermaid diagrams. Present tense only |
 | ADR | `docs/adr/` | The one place for "why". Never edited; a new ADR supersedes an old one |
@@ -333,7 +337,7 @@ Where the project runs is the user's call. The harness defines what every hostin
 
 The harness defines what good analytics looks like. The user decides where the data goes, and can choose "decide later". **Decided.**
 
-**Kinds of analytics** the wizard offers (multi-select), each with its own destination:
+**Kinds of analytics**, all turned on by the wizard's yes, each with its own destination (`later` until a tool is chosen):
 
 | Kind | Covers |
 | --- | --- |
@@ -369,7 +373,7 @@ Marketing covers social media and ad campaigns. The harness's role is thin: stru
 
 The proposal is trunk-based releases with tags on `main`, plus a release branch only when a hotfix needs one. **Proposed**, waiting for confirmation. The `gourd-release` skill already describes it and says it's a proposal.
 
-- **Landing.** Branch → PR → CI green → "Rebase and merge". History stays linear, and CI gates `main`.
+- **Landing.** Branch → PR → checks green (CI when enabled, otherwise a full local `gourd verify`) → "Rebase and merge". History stays linear.
 - **Tags per surface:** `web/v1.2.0`, `backend/v2.3.0`, `mobile/v1.4.0`. Mobile releases on a slower cadence than web and backend.
 - **Web and backend:** every merge to `main` deploys to staging. Pushing a tag promotes that same build to production.
 - **Mobile:** a release train every two weeks or so. Staging builds go to TestFlight or the Play internal track; production uses a staged rollout.
@@ -416,7 +420,7 @@ Ten phases, each ending in something that works end to end. Web and backend come
 
 - [x] `.gourd/` layout and the AGENTS.md and CLAUDE.md managed blocks
 - [x] Git hooks: block commits on `main`, conventional commits, block pushes to `main`, fast pre-push checks
-- [x] `gourd verify`, `docs-check`, `analytics-check` and `doctor`
+- [x] `gourd verify`, `docs-check`, `tests-check`, `analytics-check` and `doctor`
 - [x] Templates for plans, ADRs, wiki pages, architecture docs and campaign briefs
 - [x] **Done when** a project with no module code passes `gourd verify`
 
