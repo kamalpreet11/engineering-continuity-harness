@@ -1,9 +1,11 @@
 kind: mobile-android
 component: mobile
+# The module has code once this file exists in its folder.
 detect: settings.gradle.kts
 commands:
-  build: ./gradlew assembleLocalDebug
-  test: ./gradlew testLocalDebugUnitTest
+  build: ./gradlew :app:assembleLocalDebug
+  # unitTests is registered by every convention plugin; assertModuleGraph enforces the module rules.
+  test: ./gradlew unitTests assertModuleGraph
 envs: [local, staging, production]
 guide: guides/mobile-android.md
 skill: gourd-mobile-android

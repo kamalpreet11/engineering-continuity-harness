@@ -41,6 +41,17 @@ export function installExternalSkills(root, manifest, log = () => {}) {
 
 export const VERSION = JSON.parse(readFileSync(join(HERE, "../package.json"), "utf8")).version;
 
+// The layered skill set for Kotlin mobile apps (native Android and KMP). Level 1 is
+// the module kind's own skill (gourd-mobile-android / gourd-mobile-kmp); these are
+// the topic skills (level 2) and the step-by-step workflows (level 3).
+export const KOTLIN_MOBILE_KINDS = ["mobile-android", "mobile-kmp"];
+export const KOTLIN_MOBILE_SKILLS = [
+  "gourd-mobile-modules", "gourd-mobile-build-logic", "gourd-mobile-orbit-mvi", "gourd-mobile-domain", "gourd-mobile-testing",
+  "gourd-mobile-coroutines", "gourd-mobile-compose-ui", "gourd-mobile-design-system", "gourd-mobile-navigation",
+  "gourd-mobile-di", "gourd-mobile-data", "gourd-mobile-quality",
+  "gourd-mobile-new-module", "gourd-mobile-new-screen", "gourd-mobile-new-component",
+];
+
 // Which managed skills a manifest gets. Core skills, plus one per module kind
 // and provider. Anything named gourd-* that isn't wanted is removed on sync.
 export function wantedSkills(manifest) {
@@ -48,6 +59,7 @@ export function wantedSkills(manifest) {
   const skills = ["gourd-task", "gourd-plan", "gourd-tdd", "gourd-docs", "gourd-adr", "gourd-land", "gourd-release", "gourd-module", "gourd-analytics", "gourd-campaign"];
   if (comps.has("web") || comps.has("mobile")) skills.push("gourd-e2e");
   for (const kind of new Set(manifest.modules.map((m) => m.kind))) skills.push(`gourd-${kind}`);
+  if (manifest.modules.some((m) => KOTLIN_MOBILE_KINDS.includes(m.kind))) skills.push(...KOTLIN_MOBILE_SKILLS);
   skills.push(`gourd-hosting-${manifest.hosting}`);
   return skills.sort();
 }
@@ -69,6 +81,8 @@ function skillSource(name) {
   if (name.startsWith("gourd-hosting-")) return catalogPath("providers/hosting", name.slice("gourd-hosting-".length), "skill");
   const core = catalogPath("core/skills", name);
   if (existsSync(core)) return core;
+  const mobile = catalogPath("mobile/skills", name);
+  if (existsSync(mobile)) return mobile;
   return catalogPath("modules", name.slice("gourd-".length), "skill");
 }
 

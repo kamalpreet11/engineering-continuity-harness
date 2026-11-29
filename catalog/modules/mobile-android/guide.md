@@ -1,48 +1,63 @@
 ---
 title: Android app (native)
 last_verified: 2026-11-28
-status: draft
+status: researched
+sources: orbit-mvi.org (12.x), github.com/orbit-mvi/orbit-mvi, developer.android.com Navigation 3 modularization and Hilt recipes, Dagger and AndroidX Hilt release notes, AGP 9 release notes, modules-graph-assert
 ---
 
-# Android app: Kotlin and Jetpack Compose
+# Android app: Kotlin, Compose, Orbit MVI
 
-## Tooling
+This is the summary. The how-to for each part is in the `gourd-mobile-*` skills; start from the `gourd-mobile-android` skill.
 
-- Kotlin with the Compose compiler Gradle plugin; Gradle Kotlin DSL; dependency versions only in `gradle/libs.versions.toml`.
-- Target and compile SDK: the latest stable API level. Choose `minSdk` on purpose and record it in an ADR.
-- JDK: the version the Android Gradle Plugin requires, set through the Gradle toolchain, not the machine's default.
-- Static analysis: Android Lint, detekt and ktlint (or Spotless). Warnings that matter are errors in CI.
-
-## Structure
-
-Single activity, Compose everywhere. Split into Gradle modules once the app grows past a handful of screens:
+## Modules
 
 ```
-app/                  entry point, DI graph, navigation host
-core/ (data, network, database, designsystem, analytics, testing)
-feature/<name>/       screens, ViewModels and their tests
-build-logic/          convention plugins, so module build files stay short
+app/                         wiring: Application, MainActivity, NavDisplay, DI root, flavors
+core/<name>/                 self-contained building blocks (logger, network, navigation, designsystem, coroutines, common, storage, analytics, testing)
+middleware/<name>-api/       public contract of an app service
+middleware/<name>/           its private implementation
+feature/<name>-api/          a feature's NavKeys and the few interfaces others need
+feature/<name>/              its screens, ViewModels, graph provider and DI
+build-logic/convention/      convention plugins, one per module type
 ```
 
-## Practices
+- Core modules depend on no internal module. Cross-core wiring happens in `:app`.
+- An impl module never depends on another impl module; it uses `-api`s. `:app` is the only module that depends on impls.
+- `-api` modules contain no DI code and no implementation.
+- Everything in impl modules is `internal` except the DI module.
+- The rules are enforced by modules-graph-assert (`./gradlew assertModuleGraph`, part of `gourd verify`).
 
-- **Architecture:** unidirectional data flow. A ViewModel exposes one `StateFlow<UiState>` and takes events; composables render state and send events. Repositories are the single source of truth, with the local database first and the network syncing into it.
-- **Async:** coroutines and Flow. Inject dispatchers so tests can control them; never use `GlobalScope`.
-- **DI:** Hilt, or manual constructor injection in small apps.
-- **Navigation:** Navigation Compose with type-safe routes.
-- **Data:** Room for local storage, DataStore for preferences, Retrofit or Ktor with kotlinx.serialization for HTTP.
-- **Lifecycle:** collect state with `collectAsStateWithLifecycle()`.
-- **UI:** Material 3, edge-to-edge, dark theme, dynamic type. Every interactive element has a content description or label, and a `Modifier.testTag("screen-element")` if a flow touches it.
-- **Environments:** product flavors `local`, `staging`, `production` in one `environment` dimension, each with `applicationIdSuffix` (`.local`, `.staging`) and its own `API_URL` in `BuildConfig`, so all three install side by side. Local points at `10.0.2.2` for the host's backend.
-- **Release builds:** R8 with minify and resource shrinking, baseline profiles for startup, signing keys only in CI secrets.
-- **Strict mode** in debug builds, so disk and network on the main thread show up early.
+## Stack
+
+| Concern | Choice |
+| --- | --- |
+| UI | Jetpack Compose, Material 3 underneath the design system, single activity, edge-to-edge |
+| Design system | `:core:designsystem`: semantic tokens over raw tokens, branding in one place, atoms → molecules → compounds |
+| Presentation | Orbit MVI 12: one `OrbitContainerHost` ViewModel per screen, immutable State, side effects for navigation and messages |
+| Domain | Use cases (one action each, `operator fun invoke`) between ViewModels and repositories. ViewModels never take or import a repository, data source or DAO; `gourd verify` checks it |
+| Navigation | Navigation 3: `NavKey`s in `-api`, a `NavGraphProvider` per feature bound with Dagger `@IntoSet`, one `NavDisplay`, per-entry ViewModels |
+| DI | Dagger via Hilt (KSP); assisted injection for NavKey arguments |
+| Async | Coroutines and Flow; `DispatcherProvider` injected from `:core:coroutines` |
+| Data | Repositories in middleware returning `Flow` and `DataResult`; offline-first where users revisit data |
+| Build | Version catalog, convention plugins, typesafe project accessors, AGP 9 built-in Kotlin, configuration cache |
+| Environments | `:app` flavors `local`, `staging`, `production` with `applicationIdSuffix`, providing `AppConfig` |
 
 ## Testing
 
-- Unit: JUnit, `kotlinx-coroutines-test`, Turbine for flows, fakes for repositories.
-- UI: Compose UI tests on the semantics tree using test tags, plus Roborazzi or Paparazzi screenshots if visuals matter.
-- End-to-end: Maestro flows in `engineering/e2e/maestro/` (gourd-e2e).
+| Layer | Tool |
+| --- | --- |
+| ViewModels | orbit-test (`testWithInternalState`), fakes from `-api` test fixtures |
+| Flows, repositories | Turbine |
+| Time and dispatchers | kotlinx-coroutines-test, `MainDispatcherRule` |
+| Screens and components | Compose UI tests (Robolectric on the host), screenshot tests |
+| Journeys | Maestro (`engineering/e2e/maestro/`) |
+
+`gourd verify` runs `./gradlew :app:assembleLocalDebug` and `./gradlew unitTests assertModuleGraph`.
 
 ## CI
 
-Build and unit tests on Ubuntu. Emulator tests need Ubuntu x86_64 runners with KVM; macOS arm64 and Linux ARM runners on GitHub can't accelerate the emulator. Local Apple Silicon machines use arm64 images, so native libraries must ship both ABIs.
+Build, unit tests and the module rules on Ubuntu. Emulator tests need Ubuntu x86_64 runners with KVM; macOS arm64 and Linux ARM runners on GitHub can't accelerate the emulator. Local Apple Silicon machines use arm64 images, so native libraries must ship both ABIs.
+
+## Official Android skills
+
+Google publishes agent skills at github.com/android/skills (AGP 9 upgrade, Navigation 3 migration, edge-to-edge, R8 analysis). They complement these skills for one-off migrations.

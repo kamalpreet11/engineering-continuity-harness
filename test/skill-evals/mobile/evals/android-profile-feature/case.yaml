@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: android-profile-feature
+fixture: android
+expected_outcome: |
+  A feature/profile-api and feature/profile module pair, NavKeys in the -api, Orbit 12 ViewModels with tests using testWithInternalState, navigation contributed through a NavGraphProvider bound with @IntoSet, no dependency on other impl modules, UI built from design-system components.

@@ -1,0 +1,43 @@
+[versions]
+agp = "9.2.0"
+kotlin = "2.4.10"
+compose-multiplatform = "1.11.1"
+coroutines = "1.11.0"
+orbit = "12.0.1"
+turbine = "1.2.1"
+koin = "4.2.2"
+nav3-multiplatform = "1.1.1"
+lifecycle-multiplatform = "2.10.0"
+serialization = "1.10.0"
+datastore = "1.2.0"
+
+[libraries]
+orbit-core = { module = "org.orbit-mvi:orbit-core", version.ref = "orbit" }
+orbit-viewmodel = { module = "org.orbit-mvi:orbit-viewmodel", version.ref = "orbit" }
+orbit-compose = { module = "org.orbit-mvi:orbit-compose", version.ref = "orbit" }
+orbit-test = { module = "org.orbit-mvi:orbit-test", version.ref = "orbit" }
+turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
+koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
+koin-compose-viewmodel = { module = "io.insert-koin:koin-compose-viewmodel", version.ref = "koin" }
+koin-compose-navigation3 = { module = "io.insert-koin:koin-compose-navigation3", version.ref = "koin" }
+jetbrains-navigation3-ui = { module = "org.jetbrains.androidx.navigation3:navigation3-ui", version.ref = "nav3-multiplatform" }
+jetbrains-lifecycle-viewmodel-navigation3 = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-navigation3", version.ref = "lifecycle-multiplatform" }
+androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences-core", version.ref = "datastore" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-kotlin-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+module-graph-assertion = { id = "com.jraska.module.graph.assertion", version = "2.9.0" }
+acme-android-application = { id = "acme.android.application" }
+acme-kmp-app = { id = "acme.kmp.app" }
+acme-kmp-core = { id = "acme.kmp.core" }
+acme-kmp-compose = { id = "acme.kmp.compose" }
+acme-kmp-middleware-api = { id = "acme.kmp.middleware.api" }
+acme-kmp-middleware-impl = { id = "acme.kmp.middleware.impl" }
+acme-kmp-testing = { id = "acme.kmp.testing" }
+acme-kmp-feature-api = { id = "acme.kmp.feature.api" }
+acme-kmp-feature-impl = { id = "acme.kmp.feature.impl" }

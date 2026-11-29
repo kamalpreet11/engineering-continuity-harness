@@ -8,7 +8,8 @@ export function git(args, cwd, { allowFail = false, env } = {}) {
   if (r.status !== 0 && !allowFail) {
     throw new Error(`git ${args.join(" ")} failed: ${(r.stderr || r.stdout || "").trim()}`);
   }
-  return { ok: r.status === 0, out: (r.stdout || "").trim(), err: (r.stderr || "").trim() };
+  // out is trimmed for convenience; raw keeps leading spaces, which porcelain formats depend on.
+  return { ok: r.status === 0, out: (r.stdout || "").trim(), raw: r.stdout || "", err: (r.stderr || "").trim() };
 }
 
 export function hasGit() {

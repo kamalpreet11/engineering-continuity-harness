@@ -3,5 +3,6 @@ component: mobile
 # Maestro workspace config; flows sit next to it.
 detect: config.yaml
 commands:
-  run: maestro test . -e API_URL="${API_URL:-http://10.0.2.2:3000}"
-  smoke: maestro test . --include-tags smoke -e API_URL="${API_URL:-http://10.0.2.2:3000}"
+  # APP_ID is the installed build's id (for example com.acme.shop.local); flows use ${APP_ID}.
+  run: maestro test . -e APP_ID="${APP_ID:?set APP_ID to the installed app id}" -e API_URL="${API_URL:-http://10.0.2.2:3000}"
+  smoke: maestro test . --include-tags smoke -e APP_ID="${APP_ID:?set APP_ID to the installed app id}" -e API_URL="${API_URL:-http://10.0.2.2:3000}"

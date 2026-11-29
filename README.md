@@ -37,6 +37,18 @@ marketing/{brand,social,campaigns,store-listing}/
 
 Only the stacks you pick are installed: a web-only project gets no mobile skills, guides or folders. Skills are linked into each selected agent's own folder (`.claude/skills/`, `.agents/skills/`, `.cursor/skills/`, `.github/skills/`).
 
+## Kotlin mobile skills
+
+Projects with a native Android or Kotlin Multiplatform module get a layered skill set for the architecture they're built on:
+
+| Level | Skills |
+| --- | --- |
+| 1. Entry | `gourd-mobile-android`, `gourd-mobile-kmp`: the architecture on one page and which skill to use |
+| 2. Topics | `gourd-mobile-modules`, `-build-logic`, `-orbit-mvi`, `-domain`, `-testing`, `-coroutines`, `-compose-ui`, `-design-system`, `-navigation`, `-di`, `-data`, `-quality` (each with Android and KMP references) |
+| 3. Workflows | `gourd-mobile-new-module`, `-new-screen`, `-new-component` |
+
+The architecture: `core` modules that depend on nothing internal, `middleware` and `feature` modules split into `<name>-api` and `<name>` (an impl never depends on another impl), Orbit MVI, Jetpack Compose / Compose Multiplatform with a design system of atoms, molecules and compounds, one Navigation 3 graph built from per-feature graph providers, Dagger/Hilt on Android and Koin on KMP, coroutines, Turbine. ViewModels depend only on use cases, never on repositories. `gourd verify` enforces the module rules with `assertModuleGraph` and the ViewModel rule with its own `architecture` check.
+
 ## How work happens afterwards
 
 Every task follows the same loop, written down in the `gourd-task` skill and enforced where it matters:
@@ -59,6 +71,7 @@ Every task follows the same loop, written down in the `gourd-task` skill and enf
 | `.gourd/bin/gourd verify [--fast]` | Build and test every module, plus all gates |
 | `.gourd/bin/gourd docs-check` | Docs changed with the code; present tense; valid Mermaid |
 | `.gourd/bin/gourd analytics-check` | Tracking plan valid; every tracked event listed; no PII |
+| `.gourd/bin/gourd architecture-check` | Kotlin mobile: no ViewModel takes or imports a repository, data source or DAO |
 | `.gourd/bin/gourd doctor` | Tools on this machine, wiring in this repo, stale guides |
 | `.gourd/bin/gourd sync [--check]` | Re-apply AGENTS.md, adapters, skill links, hooks |
 | `.gourd/bin/gourd add <web\|backend\|mobile> [name]` | Add a module, asking only its questions |
@@ -96,9 +109,11 @@ push: true                     # push it to origin/main
 | `src/` | Prompts, questions, the generator and the text of the starting files |
 | `catalog/core/` | What every project gets: the `gourd` CLI and its libraries, hooks, core skills, guides, templates |
 | `catalog/modules/<kind>/` | One folder per module kind: `module.yaml`, `guide.md`, `skill/SKILL.md` |
+| `catalog/mobile/skills/` | The Kotlin mobile topic and workflow skills |
 | `catalog/e2e/`, `catalog/providers/`, `catalog/guides/` | End-to-end suites, the Caddy hosting provider, shared guides |
 | `catalog/external-skills.yaml` | Skills fetched from their own repos at setup (humanizer) |
 | `test/simulate.mjs` | End-to-end simulation of the whole tool |
+| `test/skill-evals/mobile/` | Evals for the mobile skills: cases, starter apps, grader |
 | `docs/` | Plans, decisions and architecture for Bittergourd itself |
 
 Requirements: Node 18+ and git, and network access to GitHub during setup (for humanizer). There are no npm dependencies, at build time or run time.

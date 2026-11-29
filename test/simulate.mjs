@@ -113,6 +113,7 @@ scenario("wizard --config: web-only project, no remote, no commit", () => {
   check("harness version recorded", m.harness?.version === JSON.parse(read(join(REPO, "package.json"))).version);
   for (const s of ["gourd-task", "gourd-plan", "gourd-tdd", "gourd-docs", "gourd-adr", "gourd-land", "gourd-e2e", "gourd-web-react-vite", "gourd-hosting-caddy"]) check(`skill ${s} installed`, existsSync(join(dir, ".gourd/skills", s, "SKILL.md")));
   for (const s of ["gourd-backend-ts", "gourd-mobile-android", "gourd-mobile-kmp"]) check(`skill ${s} not installed`, !existsSync(join(dir, ".gourd/skills", s)));
+  check("web-only project gets none of the Kotlin mobile skills", !existsSync(join(dir, ".gourd/skills/gourd-mobile-orbit-mvi")) && !existsSync(join(dir, ".gourd/skills/gourd-mobile-modules")));
   check("no backend or postgres guide", !existsSync(join(dir, ".gourd/guides/backend-ts.md")) && !existsSync(join(dir, ".gourd/guides/postgres.md")));
   check("Playwright suite folder, no Maestro", existsSync(join(dir, "engineering/e2e/playwright/README.md")) && !existsSync(join(dir, "engineering/e2e/maestro")));
   check("no store-listing for a web-only project", !existsSync(join(dir, "marketing/store-listing")));
@@ -157,6 +158,11 @@ scenario("wizard --config: full stack, all agents, empty remote, commit and push
   check("modules: web, backend, android, ios", m.modules.map((x) => x.name).join() === "web,backend,android,ios", m.modules.map((x) => x.name).join());
   check("native mobile splits into mobile/android and mobile/ios", m.modules.find((x) => x.name === "ios")?.path === "engineering/src/mobile/ios");
   for (const s of ["gourd-web-nextjs", "gourd-backend-ts", "gourd-mobile-android", "gourd-mobile-ios"]) check(`skill ${s} installed`, existsSync(join(dir, ".gourd/skills", s, "SKILL.md")));
+  const MOBILE = ["gourd-mobile-domain", "gourd-mobile-modules", "gourd-mobile-build-logic", "gourd-mobile-orbit-mvi", "gourd-mobile-testing", "gourd-mobile-coroutines", "gourd-mobile-compose-ui", "gourd-mobile-design-system", "gourd-mobile-navigation", "gourd-mobile-di", "gourd-mobile-data", "gourd-mobile-quality", "gourd-mobile-new-module", "gourd-mobile-new-screen", "gourd-mobile-new-component"];
+  check("native Android gets the full Kotlin mobile skill set (15 skills)", MOBILE.every((s) => existsSync(join(dir, ".gourd/skills", s, "SKILL.md"))), MOBILE.filter((s) => !existsSync(join(dir, ".gourd/skills", s, "SKILL.md"))).join(", "));
+  check("mobile skills ship their Android and KMP references", existsSync(join(dir, ".gourd/skills/gourd-mobile-orbit-mvi/references/android.md")) && existsSync(join(dir, ".gourd/skills/gourd-mobile-navigation/references/kmp.md")) && existsSync(join(dir, ".gourd/skills/gourd-mobile-testing/references/orbit-test.md")));
+  check("mobile skills linked for every agent and listed in INDEX.md", [".claude", ".agents", ".cursor", ".github"].every((a) => isLink(join(dir, a, "skills/gourd-mobile-orbit-mvi"))) && read(join(dir, ".gourd/skills/INDEX.md")).includes("gourd-mobile-new-screen"));
+  check("Android module runs the unitTests task and the module-graph rules", read(join(dir, ".gourd/modules/mobile-android/module.yaml")).includes("./gradlew unitTests assertModuleGraph"));
   check("postgres, playwright and maestro guides installed", ["postgres", "playwright", "maestro"].every((g) => existsSync(join(dir, `.gourd/guides/${g}.md`))));
   check("codex skills linked in .agents/skills", isLink(join(dir, ".agents/skills/gourd-task")));
   check("humanizer linked for all four agents", [".claude", ".agents", ".cursor", ".github"].every((a) => isLink(join(dir, a, "skills/humanizer"))));
@@ -203,6 +209,7 @@ scenario("wizard piped: KMP mobile project through the interactive prompts", () 
   const m = manifest(dir);
   const mod = m.modules[0] || {};
   check("one mobile-kmp module at engineering/src/mobile", m.modules.length === 1 && mod.kind === "mobile-kmp" && mod.path === "engineering/src/mobile", JSON.stringify(m.modules));
+  check("KMP project gets the Kotlin mobile skill set and the KMP entry skill", ["gourd-mobile-kmp", "gourd-mobile-orbit-mvi", "gourd-mobile-new-module", "gourd-mobile-design-system"].every((s) => existsSync(join(dir, ".gourd/skills", s, "SKILL.md"))) && !existsSync(join(dir, ".gourd/skills/gourd-mobile-android")));
   check("both platforms and derived app id", mod.platforms?.join() === "android,ios" && mod.app_id === "com.pocket.garden", JSON.stringify(mod));
   check("analytics destinations recorded", m.analytics.product_events === "posthog" && m.analytics.crashes === "later", JSON.stringify(m.analytics));
   check("agents claude and codex", m.agents.join() === "claude,codex");
@@ -330,6 +337,16 @@ scenario("agent loop: branch, plan, red, green, docs, analytics, commit", () => 
   check("the user's commit on the branch passes the hooks", c.code === 0, c.out);
   v = gourd(dir, ["verify"]);
   check("verify still passes after commit (diff vs main)", v.code === 0, v.out);
+
+  // Regression: a modified tracked file is the first line of `git status` (" M path"); it must still count as a code change.
+  git(dir, "switch", "-qc", "fix/rename");
+  write(join(be, "src/notes.mjs"), read(join(be, "src/notes.mjs")) + "// tweak\n");
+  write(join(dir, "docs/plans/rename.md"), "---\nbranch: fix/rename\n---\n\n# Rename\n");
+  git(dir, "add", "docs/plans/rename.md"); git(dir, "commit", "-qm", "docs: add plan");
+  v = gourd(dir, ["docs-check"], { env: { GOURD_BASE: "HEAD" } });   // only the working tree counts
+  check("docs-check sees a modified file even when it's the first git status line", v.code === 1 && v.out.includes("engineering/src/backend/src/notes.mjs"), v.out);
+  git(dir, "checkout", "-q", "--", "."); git(dir, "switch", "-q", "feat/notes-api");
+  git(dir, "branch", "-q", "-D", "fix/rename");
 
   // docs: not-affected escape hatch.
   git(dir, "switch", "-qc", "refactor/rename");
@@ -493,6 +510,43 @@ scenario("humanizer: linked to its repo, required, updated from upstream", () =>
   const d3 = fresh("upstream-down");
   r = create([d3, "--config", answers(d3, { project: { name: "Offline" }, components: ["web"] })], { env: { BITTERGOURD_SKILL_SOURCE_HUMANIZER: join(WORK, "gone.git") } });
   check("if humanizer's repo can't be reached, the wizard stops and writes nothing", r.code === 1 && r.out.includes("humanizer") && !existsSync(join(d3, ".gourd")) && !existsSync(join(d3, ".git")), r.out);
+});
+
+scenario("architecture: ViewModels depend on use cases, never repositories", () => {
+  for (const [label, mobile, path] of [
+    ["Android", { approach: "native", platforms: ["android"] }, "engineering/src/mobile/android/feature/profile/src/main/kotlin/com/acme/profile"],
+    ["KMP", { approach: "kmp", platforms: ["android", "ios"] }, "engineering/src/mobile/feature/profile/src/commonMain/kotlin/com/acme/profile"],
+  ]) {
+    const dir = fresh(`arch-${label.toLowerCase()}`);
+    create([dir, "--config", answers(dir, { project: { name: `Arch ${label}` }, components: ["mobile"], mobile, commit: true })]);
+    check(`${label}: projects get the gourd-mobile-domain skill`, existsSync(join(dir, ".gourd/skills/gourd-mobile-domain/SKILL.md")));
+    let r = gourd(dir, ["architecture-check"]);
+    check(`${label}: passes with no code yet`, r.code === 0, r.out);
+
+    const vm = join(dir, path, "ProfileViewModel.kt");
+    write(vm, "package com.acme.profile\n\nimport com.acme.middleware.user.api.UserRepository\n\n@HiltViewModel\ninternal class ProfileViewModel @Inject constructor(\n    private val users: UserRepository,\n) : ViewModel()\n");
+    r = gourd(dir, ["architecture-check"]);
+    check(`${label}: a ViewModel taking a repository fails, naming the file, line and fix`, r.code === 1 && r.out.includes("ProfileViewModel.kt:6") && r.out.includes("takes UserRepository") && r.out.includes("imports UserRepository") && r.out.includes("gourd-mobile-domain"), r.out);
+    const v = gourd(dir, ["verify"]);
+    check(`${label}: gourd verify fails on it too`, v.code === 1 && failingChecks(v.out).includes("architecture"), v.out);
+
+    write(vm, "package com.acme.profile\n\nimport com.acme.profile.domain.ObserveCurrentUserUseCase\n\n// Takes use cases only; never a UserRepository.\ninternal class ProfileViewModel(\n    private val observeCurrentUser: ObserveCurrentUserUseCase,\n) : ViewModel()\n");
+    write(join(dir, path, "domain/ObserveCurrentUserUseCase.kt"), "package com.acme.profile.domain\n\ninternal class ObserveCurrentUserUseCase(private val users: UserRepository) {\n    operator fun invoke() = users.observeCurrentUser()\n}\n");
+    r = gourd(dir, ["architecture-check"]);
+    check(`${label}: use cases may take repositories; the ViewModel passes once it takes use cases`, r.code === 0 && r.out.includes("1 ViewModel file"), r.out);
+
+    const testDir = path.replace(/src\/(main|commonMain)/, label === "KMP" ? "src/commonTest" : "src/test");
+    write(join(dir, testDir, "ProfileViewModelTest.kt"), "import com.acme.middleware.user.api.FakeUserRepository\nclass ProfileViewModelTest { val vm = ProfileViewModel(ObserveCurrentUserUseCase(FakeUserRepository())) }\n");
+    check(`${label}: tests may use repository fakes`, gourd(dir, ["architecture-check"]).code === 0);
+
+    write(join(dir, path, "SearchViewModel.kt"), "internal class SearchViewModel(private val dao: SearchDao) : ViewModel()\n");
+    r = gourd(dir, ["architecture-check"]);
+    check(`${label}: DAOs and data sources are blocked too`, r.code === 1 && r.out.includes("takes SearchDao"), r.out);
+  }
+  const web = fresh("arch-web");
+  create([web, "--config", answers(web, { project: { name: "Arch Web" }, components: ["web"] })]);
+  write(join(web, "engineering/src/web/src/ProfileViewModel.kt"), "class ProfileViewModel(private val r: UserRepository)\n");
+  check("projects without Kotlin mobile modules skip the check", gourd(web, ["architecture-check"]).out.includes("skip"));
 });
 
 scenario("humanizer: real fetch from github.com/blader/humanizer", () => {

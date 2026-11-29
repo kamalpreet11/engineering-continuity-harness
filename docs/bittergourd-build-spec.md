@@ -2,7 +2,7 @@
 
 As of Nov 28, 2026. Live, editable version: https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr (if the two differ, the live doc wins). The Nov 28 changes below are in this copy only until the live doc is updated.
 
-Code: v0.1.0 is on branch `feat/bittergourd` of `kamalpreet11/engineering-continuity-harness`, replacing the old continuity-harness. `npm test` runs the end-to-end simulation (11 scenarios, 153 checks).
+Code: v0.1.0 is on branch `feat/bittergourd` of `kamalpreet11/engineering-continuity-harness`, replacing the old continuity-harness. `npm test` runs the end-to-end simulation (12 scenarios, 175 checks).
 
 ## Overview
 
@@ -438,6 +438,10 @@ Ten phases, each ending in something that works end to end. Web and backend come
 ### Phase 5: Mobile — instructions done
 
 - [x] Native Android, native iOS, and KMP + Compose Multiplatform module kinds (guides and skills)
+- [x] Layered Kotlin mobile skills (ADR 0004): entry skills per kind; topic skills for modules (core / middleware / feature, -api and impl), build logic, Orbit MVI, testing (orbit-test, Turbine, coroutines-test), coroutines, Compose UI, design system (tokens, atoms, molecules, compounds), Navigation 3 graph providers, Dagger/Hilt and Koin, data, quality; workflows for new module, screen and component
+- [x] Module rules enforced with modules-graph-assert through `./gradlew unitTests assertModuleGraph` in `gourd verify`
+- [x] ViewModels consume use cases, never repositories (ADR 0005): `gourd-mobile-domain` skill, and an `architecture` gate in `gourd verify` that fails a ViewModel taking or importing a `*Repository`, `*DataSource` or `*Dao`
+- [x] Skill evals in `test/skill-evals/mobile/`
 - [x] Maestro conventions, the project AVD and headless boot steps in the guide
 - [ ] `gourd e2e mobile`
 - [ ] CI on Ubuntu x86 with KVM

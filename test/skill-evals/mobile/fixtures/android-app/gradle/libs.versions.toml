@@ -1,0 +1,46 @@
+[versions]
+agp = "9.2.0"
+kotlin = "2.4.10"
+coroutines = "1.11.0"
+orbit = "12.0.1"
+turbine = "1.2.1"
+dagger = "2.59.2"
+androidxHilt = "1.4.0"
+navigation3 = "1.2.2"
+lifecycle = "2.11.0"
+composeBom = "2026.10.00"
+serialization = "1.10.0"
+immutable = "0.4.0"
+junit = "4.13.2"
+
+[libraries]
+orbit-core = { module = "org.orbit-mvi:orbit-core", version.ref = "orbit" }
+orbit-viewmodel = { module = "org.orbit-mvi:orbit-viewmodel", version.ref = "orbit" }
+orbit-compose = { module = "org.orbit-mvi:orbit-compose", version.ref = "orbit" }
+orbit-test = { module = "org.orbit-mvi:orbit-test", version.ref = "orbit" }
+turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
+kotlinx-serialization-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialization" }
+kotlinx-collections-immutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable", version.ref = "immutable" }
+hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "dagger" }
+hilt-compiler = { module = "com.google.dagger:hilt-compiler", version.ref = "dagger" }
+androidx-hilt-lifecycle-viewmodel-compose = { module = "androidx.hilt:hilt-lifecycle-viewmodel-compose", version.ref = "androidxHilt" }
+androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
+androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
+androidx-lifecycle-viewmodel-navigation3 = { module = "androidx.lifecycle:lifecycle-viewmodel-navigation3", version.ref = "lifecycle" }
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
+junit = { module = "junit:junit", version.ref = "junit" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+module-graph-assertion = { id = "com.jraska.module.graph.assertion", version = "2.9.0" }
+acme-android-application = { id = "acme.android.application" }
+acme-core = { id = "acme.core" }
+acme-core-compose = { id = "acme.core.compose" }
+acme-middleware-api = { id = "acme.middleware.api" }
+acme-middleware-impl = { id = "acme.middleware.impl" }
+acme-feature-api = { id = "acme.feature.api" }
+acme-feature-impl = { id = "acme.feature.impl" }

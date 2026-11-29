@@ -10,7 +10,7 @@ import { loadManifest, suitesFor } from "./lib/manifest.mjs";
 import { parseYaml } from "./lib/yaml.mjs";
 import { readText } from "./lib/fsutil.mjs";
 import { sync } from "./lib/sync.mjs";
-import { planCheck, docsCheck, analyticsCheck, changedFiles } from "./lib/checks.mjs";
+import { planCheck, docsCheck, analyticsCheck, architectureCheck, changedFiles } from "./lib/checks.mjs";
 import { doctor } from "./lib/doctor.mjs";
 import { git, currentBranch, repoRoot, probeRemote, remoteHint, MAIN_BRANCHES } from "./lib/git.mjs";
 import { checkCommitMessage } from "./lib/commit.mjs";
@@ -88,6 +88,7 @@ function verify() {
   results.push(planCheck(ROOT, manifest, changes));
   results.push(docsCheck(ROOT, manifest, changes));
   results.push(analyticsCheck(ROOT));
+  results.push(architectureCheck(ROOT, manifest));
   const { problems } = sync(ROOT, { check: true });
   results.push({ name: "wiring", status: problems.length ? "fail" : "pass", details: problems.length ? problems : ["agents, skills and hooks in sync"] });
 
@@ -190,6 +191,7 @@ const HELP = `gourd: Bittergourd harness CLI
   verify [--fast]     every module builds and tests pass, plus all gates
   docs-check          docs match the code, and wiki/architecture stay present tense
   analytics-check     tracking plan is valid and covers every tracked event
+  architecture-check  Kotlin mobile rules: ViewModels use use cases, never repositories
   doctor              tools on this machine, wiring in this repo, stale guides
   sync [--check]      re-apply AGENTS.md, adapters, skill links and git hooks
   remote <url>        add an empty remote as origin
@@ -206,6 +208,7 @@ switch (cmd) {
   case "verify": verify(); break;
   case "docs-check": printCheck(docsCheck(ROOT, manifestOrDie())); break;
   case "analytics-check": printCheck(analyticsCheck(ROOT)); break;
+  case "architecture-check": printCheck(architectureCheck(ROOT, manifestOrDie())); break;
   case "doctor": {
     const items = doctor(ROOT, manifestOrDie());
     for (const i of items) console.log(`  ${MARK[i.status]}  ${i.what}${i.detail ? `: ${i.detail}` : ""}`);

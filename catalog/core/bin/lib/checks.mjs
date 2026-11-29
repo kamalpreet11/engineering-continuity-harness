@@ -38,7 +38,8 @@ export function changedFiles(root) {
   }
   if (base) for (const f of lines(git(["diff", "--name-only", `${base}...HEAD`], root, { allowFail: true }).out)) files.add(f);
   if (hasCommits(root)) {
-    const st = git(["status", "--porcelain", "-uall"], root, { allowFail: true }).out;
+    // raw, not out: trimming would eat the leading space of " M path" and shift the path by one character.
+    const st = git(["status", "--porcelain", "-uall"], root, { allowFail: true }).raw;
     for (const l of st.split("\n")) {
       if (!l.trim()) continue;
       const path = l.slice(3).split(" -> ").pop().replace(/^"|"$/g, "");
@@ -184,4 +185,99 @@ export function analyticsCheck(root) {
   return details.length
     ? { name: "analytics", status: "fail", details }
     : { name: "analytics", status: "pass", details: [`${events.length} event${events.length === 1 ? "" : "s"} in plan, ${used.size} tracked in code`] };
+}
+
+// ---- Kotlin mobile architecture rules ----
+// ViewModels never touch the data layer: they depend on use cases only.
+// Checked in source, so it works before Gradle is set up and on every platform.
+
+export const KOTLIN_MOBILE_KINDS = ["mobile-android", "mobile-kmp"];
+const DATA_LAYER_TYPE = /\b([A-Z]\w*(?:Repository|DataSource|Dao))\b/;
+const TEST_DIR = /\/src\/(test|androidTest|commonTest|androidUnitTest|androidHostTest|iosTest|jvmTest|testFixtures)\//;
+
+function kotlinFiles(dir, acc = []) {
+  if (!existsSync(dir)) return acc;
+  for (const name of readdirSync(dir)) {
+    if (SKIP_DIRS.has(name)) continue;
+    const full = join(dir, name);
+    const st = statSync(full);
+    if (st.isDirectory()) kotlinFiles(full, acc);
+    else if (name.endsWith(".kt") && st.size < 2_000_000) acc.push(full);
+  }
+  return acc;
+}
+
+function stripComments(src) {
+  return src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/\/\/[^\n]*/g, "");
+}
+
+// The text inside the parentheses that start at `open`.
+function parenBody(src, open) {
+  let depth = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === "(") depth++;
+    else if (src[i] === ")" && --depth === 0) return src.slice(open + 1, i);
+  }
+  return src.slice(open + 1);
+}
+
+const lineOf = (src, index) => src.slice(0, index).split("\n").length;
+
+export function viewModelViolations(file, source) {
+  const src = stripComments(source);
+  const found = [];
+  const classRe = /\bclass\s+(\w*ViewModel)\b/g;
+  let m;
+  let hasViewModel = false;
+  while ((m = classRe.exec(src))) {
+    hasViewModel = true;
+    const name = m[1];
+    // Primary constructor: the first "(" after the class name, before the class body or supertype list ends.
+    const after = src.slice(m.index + m[0].length);
+    const ctor = /^\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:(?:internal|private|public|protected)\s+)?(?:constructor\s*)?\(/.exec(after);
+    if (ctor) {
+      const open = m.index + m[0].length + ctor[0].length - 1;
+      const params = parenBody(src, open);
+      for (const p of params.split(",")) {
+        const t = DATA_LAYER_TYPE.exec(p.split(":").slice(1).join(":"));
+        if (t) found.push({ line: lineOf(src, open), message: `${name} takes ${t[1]} in its constructor` });
+      }
+    }
+  }
+  if (hasViewModel) {
+    const importRe = /^import\s+([\w.]+)\s*$/gm;
+    while ((m = importRe.exec(src))) {
+      const simple = m[1].split(".").pop();
+      if (DATA_LAYER_TYPE.test(simple) && new RegExp(`^${DATA_LAYER_TYPE.source}$`).test(simple)) {
+        found.push({ line: lineOf(src, m.index), message: `imports ${simple}` });
+      }
+    }
+  }
+  return found.map((v) => ({ file, ...v }));
+}
+
+export function architectureCheck(root, manifest) {
+  const modules = (manifest.modules || []).filter((m) => KOTLIN_MOBILE_KINDS.includes(m.kind));
+  if (!modules.length) return { name: "architecture", status: "skip", details: ["no Kotlin mobile modules"] };
+  const violations = [];
+  let viewModels = 0;
+  for (const m of modules) {
+    for (const file of kotlinFiles(join(root, m.path))) {
+      const rel = file.slice(root.length + 1);
+      if (TEST_DIR.test(`/${rel}`)) continue;
+      const src = readText(file, "");
+      if (/\bclass\s+\w*ViewModel\b/.test(src)) viewModels++;
+      violations.push(...viewModelViolations(rel, src));
+    }
+  }
+  if (violations.length) {
+    return {
+      name: "architecture",
+      status: "fail",
+      details: [
+        ...violations.map((v) => `${v.file}:${v.line}: ${v.message}. ViewModels depend on use cases only; wrap the call in a use case (see the gourd-mobile-domain skill).`),
+      ],
+    };
+  }
+  return { name: "architecture", status: "pass", details: [`${viewModels} ViewModel file${viewModels === 1 ? "" : "s"}; none touch a repository, data source or DAO`] };
 }

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: android-design-system-search
+fixture: android
+expected_outcome: |
+  An AppButton atom with variants and an AppSearchBar molecule built from atoms (including a new text-field atom), only theme tokens, modifier parameters, previews with dark and font-scale variants, an accessible clear button, and a design-system docs entry.

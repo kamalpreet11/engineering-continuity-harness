@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: kmp-settings-theme
+fixture: kmp
+expected_outcome: |
+  A feature/settings-api and feature/settings pair in commonMain, a sealed serializable NavKey registered in a SerializersModule from the feature's Koin module with a navigation<> entry, an Orbit ViewModel using only preferences-api, commonTest tests with testWithInternalState, no Hilt.
