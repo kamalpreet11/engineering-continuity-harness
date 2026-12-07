@@ -1,0 +1,4 @@
+#!/bin/sh
+# Bittergourd: the project's own commit-msg hook (if any) runs first, then
+# gourd's commit message rule (Conventional Commits, unless the project keeps its own style).
+exec node "$(dirname "$0")/../bin/gourd.mjs" hook commit-msg "$@"

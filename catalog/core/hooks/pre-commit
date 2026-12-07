@@ -1,0 +1,4 @@
+#!/bin/sh
+# Bittergourd: the project's own pre-commit hook (if any) runs first, then
+# gourd's rule: no commits on main. Work happens on a branch and lands by PR.
+exec node "$(dirname "$0")/../bin/gourd.mjs" hook pre-commit "$@"

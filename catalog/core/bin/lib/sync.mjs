@@ -1,0 +1,280 @@
+// `gourd sync`: apply the manifest's agent wiring to the project.
+//   - AGENTS.md managed block (every agent reads it, directly or by pointer)
+//   - docs/AGENTS.md: the rules for people-facing docs
+//   - one adapter per agent: skill links and agent-specific config
+//   - the skills index, for agents without native skill support
+//   - git core.hooksPath -> .gourd/hooks
+// With check=true nothing is written; drift is returned as a list of problems.
+
+import { join, dirname, relative, resolve } from "node:path";
+import { existsSync, readdirSync, lstatSync, readlinkSync, unlinkSync, rmdirSync } from "node:fs";
+import { upsertBlock, readBlock } from "./blocks.mjs";
+import { readText, writeManaged, ensureSymlink } from "./fsutil.mjs";
+import { loadManifest, saveManifest, conventions, DEFAULT_CONVENTIONS } from "./manifest.mjs";
+import { git, isRepo } from "./git.mjs";
+import { parseFrontmatter } from "./frontmatter.mjs";
+import { outsideProblems, SHARED_DIR } from "./external.mjs";
+
+export const GOURD_CMD = ".gourd/bin/gourd";
+
+export function agentsBlock(manifest) {
+  const lines = [
+    "Before any task, read .gourd/skills/gourd-task/SKILL.md and follow it.",
+    `Run \`${GOURD_CMD} verify\` before saying work is done.`,
+    "All skills are listed in .gourd/skills/INDEX.md.",
+  ];
+  const c = conventions(manifest);
+  const own = [];
+  if (c.plans_dir !== DEFAULT_CONVENTIONS.plans_dir || c.plan_prefix) own.push(`- Plans: \`${c.plans_dir === "." ? "" : `${c.plans_dir}/`}${c.plan_prefix}<name>.md\`.`);
+  if (c.adr_dir !== DEFAULT_CONVENTIONS.adr_dir) own.push(`- Decisions (ADRs): \`${c.adr_dir}/\`.`);
+  if (JSON.stringify(c.current_state) !== JSON.stringify(DEFAULT_CONVENTIONS.current_state)) own.push(`- Current-state docs: ${c.current_state.map((d) => `\`${d}\``).join(", ")}.`);
+  if (c.commits === "any") own.push("- Commit messages follow this project's own style, described in its instructions.");
+  if (own.length) lines.push("", "This project's conventions (they take precedence over paths and formats named in the skills):", ...own);
+  return lines.join("\n");
+}
+
+function docsBlock(c) {
+  return [
+    `Rules for everything under ${c.docs_root}/:`,
+    `- Current-state docs (${c.current_state.join(", ")}) are read by people. Write and update them with the gourd-docs skill.`,
+    `- Before handing back, run the humanizer skill (${SHARED_DIR}/humanizer/SKILL.md) over every current-state page you wrote or changed, and over README files. Keep every fact, command and path; change only how it reads.`,
+    "- ADRs and plans follow .gourd/guides/writing.md; run humanizer on them too when they will be shared outside the team.",
+  ].join("\n");
+}
+
+// Per-agent wiring. skillsDir gets one symlink per skill folder.
+export const ADAPTERS = {
+  claude: { skillsDir: ".claude/skills", claudeMd: true, settings: ".claude/settings.json", verified: true },
+  codex: { skillsDir: ".agents/skills" },
+  cursor: { skillsDir: ".cursor/skills", rule: ".cursor/rules/gourd.mdc" },
+  copilot: { skillsDir: ".github/skills", instructions: ".github/copilot-instructions.md" },
+};
+
+// Removes dir and then its parents while they're empty, stopping at root.
+function removeIfEmpty(dir, root) {
+  while (dir.startsWith(root) && dir !== root && existsSync(dir) && !readdirSync(dir).length) {
+    rmdirSync(dir);
+    dir = dirname(dir);
+  }
+}
+
+const GIT_HOOKS = ["pre-commit", "commit-msg", "pre-push"];
+
+// The hook git runs in an adopted project: gourd's where the checkout has it,
+// the project's own where it doesn't.
+function dispatcher(name, chain) {
+  return [
+    "#!/bin/sh",
+    "# Installed by gourd sync. Runs the checked-out .gourd/hooks/" + name + ", which runs",
+    "# the project's own hook first; in a checkout without Bittergourd, runs the project's own hook.",
+    'root=$(git rev-parse --show-toplevel)',
+    `if [ -x "$root/.gourd/hooks/${name}" ]; then exec "$root/.gourd/hooks/${name}" "$@"; fi`,
+    ...(chain ? [`if [ -x "$root/${chain}/${name}" ]; then exec "$root/${chain}/${name}" "$@"; fi`] : []),
+    "exit 0",
+    "",
+  ].join("\n");
+}
+
+const CLAUDE_GUARD = 'node "$CLAUDE_PROJECT_DIR/.gourd/bin/gourd.mjs" guard claude';
+const CLAUDE_ASK = ["Bash(git commit:*)", "Bash(git push:*)"];
+
+function skillNames(root) {
+  const dir = join(root, ".gourd/skills");
+  if (!existsSync(dir)) return [];
+  const names = [];
+  for (const name of readdirSync(dir).sort()) {
+    if (name.startsWith("gourd-") && existsSync(join(dir, name, "SKILL.md"))) names.push(name);
+  }
+  return names;
+}
+
+function skillsIndex(root) {
+  const rows = skillNames(root).map((n) => {
+    const fm = parseFrontmatter(readText(join(root, ".gourd/skills", n, "SKILL.md"), "")).data;
+    return `| \`${fm.name || n}\` | ${String(fm.description || "").trim().replace(/\s*\n\s*/g, " ").replace(/\|/g, "/")} | .gourd/skills/${n}/SKILL.md |`;
+  });
+  return [
+    "# Skills",
+    "",
+    "Generated by `gourd sync`. Do not edit. These are Bittergourd's own skills; skills from other repos that they need, such as humanizer, are in .agents/skills/.",
+    "",
+    "| Skill | Use when | File |",
+    "| --- | --- | --- |",
+    ...rows,
+    "",
+  ].join("\n");
+}
+
+function mergeClaudeSettings(text) {
+  let data = {};
+  if (text !== null && text.trim()) {
+    try { data = JSON.parse(text); } catch { return { invalid: true }; }
+  }
+  data.hooks ??= {};
+  data.hooks.PreToolUse ??= [];
+  const has = data.hooks.PreToolUse.some((e) => (e.hooks || []).some((h) => h.command === CLAUDE_GUARD));
+  if (!has) {
+    data.hooks.PreToolUse.push({ matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: CLAUDE_GUARD }] });
+  }
+  data.permissions ??= {};
+  data.permissions.ask ??= [];
+  // "Bash(git commit:*)" and "Bash(git commit *)" ask for the same thing; don't add a second spelling.
+  const asks = (rule) => data.permissions.ask.some((r) => r.replace(/[: ]\*\)$/, ")") === rule.replace(/[: ]\*\)$/, ")"));
+  for (const rule of CLAUDE_ASK) if (!asks(rule)) data.permissions.ask.push(rule);
+  // Keep the file's own indentation, so the change shows as what was added.
+  const indent = (text || "").match(/\n([ \t]+)"/)?.[1] || "  ";
+  return { content: JSON.stringify(data, null, indent) + "\n" };
+}
+
+function cursorRule() {
+  return [
+    "---",
+    "description: Bittergourd harness rules",
+    "alwaysApply: true",
+    "---",
+    "",
+    "Read AGENTS.md at the repository root and follow it. The harness lives in .gourd/.",
+    "",
+  ].join("\n");
+}
+
+export function sync(root, { check = false, hooks = true } = {}) {
+  const manifest = loadManifest(root);
+  if (!manifest) throw new Error("No .gourd/manifest.yaml here. Run `npx create-bittergourd` in an empty folder first.");
+  const problems = [];
+  const changes = [];
+  const note = (path, result) => { if (result !== "unchanged" && result !== "kept") changes.push(`${result}: ${path}`); };
+
+  // Managed blocks in user-owned files.
+  const blockFile = (rel, body) => {
+    const path = join(root, rel);
+    const before = readText(path);
+    if (check) {
+      if (readBlock(before) !== body.trim()) problems.push(`${rel}: managed block is missing or out of date`);
+      return;
+    }
+    note(rel, writeManaged(path, upsertBlock(before, body)));
+  };
+  const conv = conventions(manifest);
+  blockFile("AGENTS.md", agentsBlock(manifest));
+  if (conv.docs_root !== ".") blockFile(`${conv.docs_root}/AGENTS.md`, docsBlock(conv));
+
+  // Outside skills a gourd skill needs (humanizer): pinned in skills-lock.json,
+  // installed in .agents/skills/, visible to every selected agent. They're
+  // installed by setup and upgrade, so only checked here.
+  if (check) problems.push(...outsideProblems(root, manifest.agents || []));
+
+  // Skills index.
+  const indexRel = ".gourd/skills/INDEX.md";
+  const index = skillsIndex(root);
+  if (check) {
+    if (readText(join(root, indexRel)) !== index) problems.push(`${indexRel}: out of date`);
+  } else note(indexRel, writeManaged(join(root, indexRel), index));
+
+  // Adapters.
+  const skills = skillNames(root);
+  for (const agent of manifest.agents || []) {
+    const a = ADAPTERS[agent];
+    if (!a) { problems.push(`unknown agent "${agent}" in manifest`); continue; }
+    const dir = join(root, a.skillsDir);
+    for (const s of skills) {
+      const target = join(root, ".gourd/skills", s);
+      const link = join(dir, s);
+      if (check) {
+        let ok = false;
+        try { ok = lstatSync(link).isSymbolicLink() && resolve(dirname(link), readlinkSync(link)) === target; } catch {}
+        if (!ok) problems.push(`${relative(root, link)}: should link to .gourd/skills/${s}`);
+      } else note(relative(root, link), ensureSymlink(target, link));
+    }
+    // Remove links that point into .gourd/skills but whose skill is gone.
+    if (existsSync(dir)) {
+      for (const name of readdirSync(dir)) {
+        const link = join(dir, name);
+        let st; try { st = lstatSync(link); } catch { continue; }
+        if (!st.isSymbolicLink()) continue;
+        const dest = resolve(dir, readlinkSync(link));
+        if (dest.startsWith(join(root, ".gourd/skills")) && !existsSync(dest)) {
+          if (check) problems.push(`${relative(root, link)}: links to a skill that no longer exists`);
+          else { unlinkSync(link); changes.push(`removed: ${relative(root, link)}`); }
+        }
+      }
+    }
+    if (a.claudeMd) blockFile("CLAUDE.md", "@AGENTS.md");
+    if (a.settings) {
+      const path = join(root, a.settings);
+      const before = readText(path);
+      const merged = mergeClaudeSettings(before);
+      if (merged.invalid) problems.push(`${a.settings}: not valid JSON, left untouched`);
+      else if (check) { if (merged.content !== before) problems.push(`${a.settings}: missing the gourd guard hook or permission rules`); }
+      else note(a.settings, writeManaged(path, merged.content));
+    }
+    if (a.rule) {
+      if (check) { if (readText(join(root, a.rule)) !== cursorRule()) problems.push(`${a.rule}: out of date`); }
+      else note(a.rule, writeManaged(join(root, a.rule), cursorRule()));
+    }
+    if (a.instructions) blockFile(a.instructions, "Read AGENTS.md at the repository root and follow it. The harness lives in .gourd/.");
+  }
+
+  // Agents taken off the list lose their skill links and the files that are
+  // Bittergourd's alone. Files that may hold the user's own text too
+  // (CLAUDE.md, .claude/settings.json, copilot-instructions.md) stay.
+  if (!check) {
+    for (const [agent, a] of Object.entries(ADAPTERS)) {
+      if ((manifest.agents || []).includes(agent)) continue;
+      const dir = join(root, a.skillsDir);
+      if (existsSync(dir)) {
+        for (const name of readdirSync(dir)) {
+          const link = join(dir, name);
+          let st; try { st = lstatSync(link); } catch { continue; }
+          if (st.isSymbolicLink() && resolve(dir, readlinkSync(link)).startsWith(join(root, ".gourd/skills"))) { unlinkSync(link); changes.push(`removed: ${relative(root, link)}`); }
+        }
+        removeIfEmpty(dir, root);
+      }
+      if (a.rule && readText(join(root, a.rule)) === cursorRule()) { unlinkSync(join(root, a.rule)); changes.push(`removed: ${a.rule}`); removeIfEmpty(dirname(join(root, a.rule)), root); }
+    }
+  }
+
+  // Git hooks.
+  if (hooks && isRepo(root) && !(check && process.env.CI)) {
+    let current = git(["config", "--get", "core.hooksPath"], root, { allowFail: true }).out;
+    // An adopted project's hooks live in .git/, outside the checkout, so they
+    // work on every branch: on one that has no .gourd/ yet (main, while the
+    // adoption is in review), they run the project's own hooks instead.
+    const local = manifest.adopted
+      ? join(resolve(root, git(["rev-parse", "--git-common-dir"], root).out), "gourd-hooks")
+      : null;
+    const expected = local || ".gourd/hooks";
+    // A project with hooks of its own keeps them: gourd's hooks run them first.
+    // Record where they are before taking over core.hooksPath.
+    if (!check && current !== expected && current !== ".gourd/hooks" && !conv.hooks_chain) {
+      let own = current && resolve(root, current);
+      if (!own) {
+        const gitHooks = join(root, ".git/hooks");
+        const custom = existsSync(gitHooks) && readdirSync(gitHooks).some((f) => !f.endsWith(".sample") && GIT_HOOKS.includes(f));
+        if (custom) own = gitHooks;
+      }
+      if (own && own.startsWith(root + "/") && !own.startsWith(join(root, ".gourd"))) {
+        manifest.conventions = { ...(manifest.conventions || {}), hooks_chain: relative(root, own) };
+        saveManifest(root, manifest);
+        conv.hooks_chain = relative(root, own);
+        changes.push(`chained: the project's own hooks in ${relative(root, own)} run before gourd's`);
+      }
+    }
+    if (local) {
+      const chain = conv.hooks_chain;
+      const theirs = chain ? readdirSync(join(root, chain)).filter((f) => /^[a-z-]+$/.test(f) && !f.endsWith(".sample")) : [];
+      for (const name of new Set([...GIT_HOOKS, ...theirs])) {
+        const path = join(local, name);
+        const content = dispatcher(name, chain);
+        if (check) { if (readText(path) !== content) problems.push(`git hook ${name} is missing from ${relative(root, local) || local} (run gourd sync)`); }
+        else note(relative(root, path), writeManaged(path, content, 0o755));
+      }
+    }
+    if (current !== expected) {
+      if (check) problems.push(`git core.hooksPath is "${current || "(unset)"}", expected ${local ? relative(root, local) : expected} (run gourd sync)`);
+      else { git(["config", "core.hooksPath", expected], root); changes.push(`set: git core.hooksPath=${local ? relative(root, local) : expected}`); }
+    }
+  }
+
+  return { problems, changes };
+}

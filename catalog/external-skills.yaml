@@ -1,0 +1,10 @@
+# Skills from other repos that a gourd skill depends on. Bittergourd never
+# copies them: setup installs each one with the skills CLI (npx skills) into
+# the agents' own folders, and skills-lock.json pins the commit. Updates come
+# from `npx skills update`. Skills a person installs for themselves are theirs
+# and aren't listed here.
+skills:
+  - name: humanizer
+    source: https://github.com/blader/humanizer
+    needed_by: gourd-docs
+    why: Wiki and architecture pages must read like a person wrote them
