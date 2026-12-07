@@ -1,0 +1,4 @@
+#!/bin/sh
+# Bittergourd: the project's own pre-push hook (if any) runs first, then
+# gourd's: no pushes straight to main, and gourd verify must pass.
+exec node "$(dirname "$0")/../bin/gourd.mjs" hook pre-push "$@"

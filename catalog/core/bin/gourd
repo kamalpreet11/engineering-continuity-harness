@@ -1,0 +1,3 @@
+#!/bin/sh
+# Bittergourd harness CLI. Run from anywhere in the repo: .gourd/bin/gourd verify
+exec node "$(dirname "$0")/gourd.mjs" "$@"
