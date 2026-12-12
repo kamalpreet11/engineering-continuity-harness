@@ -1,6 +1,6 @@
 # Bittergourd: Build Spec
 
-As of Dec 7, 2026. Code: v0.2.0 on branch `feat/bittergourd` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (17 scenarios, 201 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
+As of Dec 11, 2026. Code: v0.3.0 on `main` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (18 scenarios, 221 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
 
 ## What it is
 
@@ -162,7 +162,7 @@ Stacks, module kinds, stack guides and skills, mobile architecture, end-to-end s
 - [ ] **Landing.** Confirm PR with Rebase and merge.
 - [ ] **ADR split.** Confirm that ADRs are the only place for reasoning.
 - [ ] **Automatic humanizer updates.** A scheduled CI job could open a PR when humanizer changes upstream.
-- [ ] **Continuity-harness features.** Port any of the old harness's extras: plan locking once resolved, the knowledge-accounting gate, tiered shell permissions?
+- [ ] **Continuity-harness features.** Port any of the old harness's other extras: the knowledge-accounting gate, tiered shell permissions?
 
 ## Build plan
 
@@ -175,6 +175,10 @@ Stacks, module kinds, stack guides and skills, mobile architecture, end-to-end s
 - [x] Humanizer from its repo through the skills CLI, pinned, checked and updatable
 - [x] Upgrade from older versions
 - [x] Adopting existing projects: detection in the wizard, the pending state, `gourd adopt status` and `finish`, the `gourd-adopt` skill; tested on samples shaped like three real projects, and the install checked on clones of them
+
+### Done in v0.3
+
+- [x] Plan statuses: `created`, `implemented`, `superseded`, `rejected`, checked by `gourd verify`; `implemented` needs every acceptance criterion ticked; `gourd verify --land` (CI and gourd-land) needs the branch's plan resolved; resolved plans are locked (ADR 0011)
 
 ### Next
 
