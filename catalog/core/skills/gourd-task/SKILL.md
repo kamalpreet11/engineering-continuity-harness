@@ -16,7 +16,7 @@ If `.gourd/manifest.yaml` has `adoption: pending`, this project is still moving 
 3. **Tests first, for every code change.** Use **gourd-tdd**, whether the work is an endpoint, a business rule, a migration, a bug fix or a screen; its table says which test to write first. `gourd verify` fails code changes that come without test changes.
 4. **Implement until green.** `.gourd/bin/gourd verify` must pass: the build and tests succeed, and the gates are clean.
 5. **Docs.** Use **gourd-docs** to bring the wiki and architecture to the new current state; it finishes with the **humanizer** skill, because those pages are for people. Use **gourd-adr** if you made an architecturally significant decision.
-6. **Hand over.** Run `.gourd/bin/gourd verify` once more. Tell the user the work is ready and needs committing, and suggest a Conventional Commit message (`feat(lists): share a list by link`). Do not commit, push, or offer to.
+6. **Hand over.** Check the plan's acceptance criteria one by one against what the code now does. Tick each box that is met; if one isn't, go back to step 3. When every box is ticked, set `status: implemented` in the same edit; that is the plan's last edit, and the guard locks it afterwards. Run `.gourd/bin/gourd verify --land`. Tell the user the work is ready and needs committing, and suggest a Conventional Commit message (`feat(lists): share a list by link`). Do not commit, push, or offer to.
 7. **Land.** After the user has committed, use **gourd-land**.
 
 ## Where things are
@@ -26,4 +26,6 @@ If `.gourd/manifest.yaml` has `adoption: pending`, this project is still moving 
 
 ## Done means
 
-`gourd verify` passes, the plan's acceptance criteria are met, and the docs describe what the code now does.
+`gourd verify --land` passes: every acceptance criterion is ticked and the plan says `status: implemented`, the build and tests pass, and the docs describe what the code now does.
+
+If the user drops the work, set `status: rejected` with a `rejected_reason`. If another plan replaces it, set `status: superseded` with `superseded_by`.

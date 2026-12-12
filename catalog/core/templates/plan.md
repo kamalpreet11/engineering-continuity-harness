@@ -1,4 +1,7 @@
 ---
+# status: created while the work is live; implemented once every acceptance criterion is ticked;
+# superseded (with superseded_by: <plan>) or rejected (with rejected_reason: <one sentence>) if it is dropped.
+status: created
 branch: feat/<slug>
 docs: affected
 tests: affected
@@ -12,6 +15,8 @@ tests: affected
 One or two sentences, in the user's terms.
 
 ## Acceptance criteria
+
+Tick each box once it is met. The plan can only be marked implemented when every box is ticked.
 
 - [ ] Observable, testable statement.
 

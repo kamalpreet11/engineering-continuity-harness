@@ -1,4 +1,4 @@
-// The gates behind `gourd verify`: plan, tests changed with code, docs freshness and lint.
+// The gates behind `gourd verify`: plan and its status, tests changed with code, docs freshness and lint.
 // Each check returns { name, status: "pass" | "fail" | "skip", details: [] }.
 
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { git, currentBranch, hasCommits, MAIN_BRANCHES } from "./git.mjs";
 import { readText, listFiles } from "./fsutil.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { LAYOUT } from "./manifest.mjs";
+import { isPlanFile, planStatus, planProblems, lockProblem } from "./plans.mjs";
 
 // A path is under an entry when it is the entry (a file) or inside it (a folder).
 export const under = (f, entry) => { const e = entry.replace(/\/+$/, ""); return e === "." || f === e || f.startsWith(`${e}/`); };
@@ -29,8 +30,6 @@ export function planSlug(branch) {
 export function planPath(branch) {
   return `${LAYOUT.plans_dir}/${planSlug(branch)}.md`;
 }
-
-const isPlanFile = (f) => under(f, LAYOUT.plans_dir) && !f.slice(LAYOUT.plans_dir.length + 1).includes("/") && f.endsWith(".md") && !/readme\.md$/i.test(f);
 
 // The plan for a branch: the file named after it, or a plan changed on the
 // branch whose frontmatter names the branch.
@@ -107,21 +106,48 @@ export function testsCheck(root, manifest, changes = changedFiles(root)) {
   };
 }
 
-export function planCheck(root, manifest, changes = changedFiles(root)) {
-  const { branch, files } = changes;
+// The plan gate. A branch that changes code needs a plan; every plan the branch
+// touches (and its own) has a valid status; a plan resolved on the base stays as
+// it landed. With land, the branch's own plan must be resolved too: a pull
+// request lands finished work, not a plan that is still created.
+export function planCheck(root, manifest, changes = changedFiles(root), { land = false } = {}) {
+  const { branch, base, files } = changes;
   if (!branch) return { name: "plan", status: "skip", details: ["detached HEAD (CI): plan check runs on branches"] };
-  if (MAIN_BRANCHES.includes(branch)) {
-    const code = codeChanges(files);
-    return code.length
-      ? { name: "plan", status: "fail", details: [`on ${branch} with code changes. Switch to a branch first: git switch -c feat/<slug>`] }
-      : { name: "plan", status: "pass", details: [`on ${branch}, no code changes`] };
-  }
-  const found = findPlan(root, branch, files);
-  if (found) return { name: "plan", status: "pass", details: [found] };
-  const plan = planPath(branch);
   const code = codeChanges(files);
-  if (!code.length) return { name: "plan", status: "pass", details: [`no code changes yet; write ${plan} before implementing`] };
-  return { name: "plan", status: "fail", details: [`branch ${branch} changes code but has no plan. Write ${plan} (gourd-plan skill).`] };
+  const onMain = MAIN_BRANCHES.includes(branch);
+  if (onMain && code.length) return { name: "plan", status: "fail", details: [`on ${branch} with code changes. Switch to a branch first: git switch -c feat/<slug>`] };
+
+  const own = onMain ? null : findPlan(root, branch, files);
+  const problems = statusProblems(root, base, [...new Set([...files.filter(isPlanFile), ...(own ? [own] : [])])].sort());
+
+  if (onMain) return problems.length ? { name: "plan", status: "fail", details: problems } : { name: "plan", status: "pass", details: [`on ${branch}, no code changes`] };
+  if (!own) {
+    const plan = planPath(branch);
+    if (code.length) problems.unshift(`branch ${branch} changes code but has no plan. Write ${plan} (gourd-plan skill).`);
+    if (problems.length) return { name: "plan", status: "fail", details: problems };
+    return { name: "plan", status: "pass", details: [code.length ? plan : `no code changes yet; write ${plan} before implementing`] };
+  }
+  const status = planStatus(readText(join(root, own), ""));
+  if (code.length && (status === "superseded" || status === "rejected")) {
+    problems.push(`branch ${branch} changes code, which needs a live plan, but ${own} is ${status}. Write a new plan for this work (gourd-plan skill).`);
+  }
+  if (land && status === "created") {
+    problems.push(`${own} is still created. A branch lands finished work: when every acceptance criterion is met, tick it and set "status: implemented" (gourd-task, step 6).`);
+  }
+  return problems.length ? { name: "plan", status: "fail", details: problems } : { name: "plan", status: "pass", details: [`${own} (${status})`] };
+}
+
+function statusProblems(root, base, plans) {
+  const problems = [];
+  for (const rel of plans) {
+    const abs = join(root, rel);
+    const text = existsSync(abs) ? readText(abs, "") : null;
+    const shown = base ? git(["show", `${base}:${rel}`], root, { allowFail: true }) : null;
+    const locked = lockProblem(rel, shown?.ok ? shown.raw : null, text);
+    if (locked) problems.push(locked);
+    else if (text !== null) problems.push(...planProblems(root, rel, text));
+  }
+  return problems;
 }
 
 export function docsCheck(root, manifest, changes = changedFiles(root)) {

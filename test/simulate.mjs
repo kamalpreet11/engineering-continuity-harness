@@ -311,7 +311,7 @@ scenario("agent loop: branch, plan, red, green, docs, commit", () => {
   check("red: test fails, plan missing, docs stale", v.code === 1 && red.includes("test") && red.includes("plan") && red.includes("docs"), v.out);
   check("verify runs the manifest's build and test commands", v.out.includes("pass  build") && v.out.includes("node --test src/*.test.mjs"), v.out);
 
-  write(join(dir, "docs/plans/notes-api.md"), "---\nbranch: feat/notes-api\ndocs: affected\n---\n\n# Notes API\n\n## Acceptance criteria\n\n- [ ] A note can be created with a title.\n");
+  write(join(dir, "docs/plans/notes-api.md"), "---\nstatus: created\nbranch: feat/notes-api\ndocs: affected\n---\n\n# Notes API\n\n## Acceptance criteria\n\n- [ ] A note can be created with a title.\n");
   write(join(dir, "src/notes.mjs"), "export function createNote(title) { return { title }; }\n");
   v = gourd(dir, ["verify"]);
   const green = failingChecks(v.out);
@@ -342,7 +342,7 @@ scenario("agent loop: branch, plan, red, green, docs, commit", () => {
   // Regression: a modified tracked file is the first line of `git status` (" M path"); it must still count as a code change.
   git(dir, "switch", "-qc", "fix/rename");
   write(join(dir, "src/notes.mjs"), read(join(dir, "src/notes.mjs")) + "// tweak\n");
-  write(join(dir, "docs/plans/rename.md"), "---\nbranch: fix/rename\n---\n\n# Rename\n");
+  write(join(dir, "docs/plans/rename.md"), "---\nstatus: created\nbranch: fix/rename\n---\n\n# Rename\n");
   git(dir, "add", "docs/plans/rename.md"); git(dir, "commit", "-qm", "docs: add plan");
   v = gourd(dir, ["docs-check"], { env: { GOURD_BASE: "HEAD" } });
   check("docs-check sees a modified file even when it's the first git status line", v.code === 1 && v.out.includes("src/notes.mjs"), v.out);
@@ -351,7 +351,7 @@ scenario("agent loop: branch, plan, red, green, docs, commit", () => {
 
   // Tests first for every code change.
   git(dir, "switch", "-qc", "fix/title-trim");
-  write(join(dir, "docs/plans/title-trim.md"), "---\nbranch: fix/title-trim\ndocs: not-affected\n---\n\n# Trim titles\n");
+  write(join(dir, "docs/plans/title-trim.md"), "---\nstatus: created\nbranch: fix/title-trim\ndocs: not-affected\n---\n\n# Trim titles\n");
   git(dir, "add", "-A"); git(dir, "commit", "-qm", "docs: plan title trimming");
   const HEADONLY = { GOURD_BASE: "HEAD" };
   write(join(dir, "src/notes.mjs"), read(join(dir, "src/notes.mjs")).replace("return { title }", "return { title: title.trim() }"));
@@ -363,10 +363,10 @@ scenario("agent loop: branch, plan, red, green, docs, commit", () => {
   t = gourd(dir, ["tests-check"], { env: HEADONLY });
   check("tests gate: passes once a test changes with the code", t.code === 0 && t.out.includes("1 test file"), t.out);
   git(dir, "checkout", "-q", "--", "src/notes.test.mjs");
-  write(join(dir, "docs/plans/title-trim.md"), "---\nbranch: fix/title-trim\ndocs: not-affected\ntests: not-affected\n---\n\n# Trim titles\n");
+  write(join(dir, "docs/plans/title-trim.md"), "---\nstatus: created\nbranch: fix/title-trim\ndocs: not-affected\ntests: not-affected\n---\n\n# Trim titles\n");
   t = gourd(dir, ["tests-check"], { env: HEADONLY });
   check("tests gate: 'tests: not-affected' without a reason still fails", t.code === 1 && t.out.includes("tests_reason"), t.out);
-  write(join(dir, "docs/plans/title-trim.md"), "---\nbranch: fix/title-trim\ndocs: not-affected\ntests: not-affected\ntests_reason: Only renames an internal variable; behaviour is unchanged.\n---\n\n# Trim titles\n");
+  write(join(dir, "docs/plans/title-trim.md"), "---\nstatus: created\nbranch: fix/title-trim\ndocs: not-affected\ntests: not-affected\ntests_reason: Only renames an internal variable; behaviour is unchanged.\n---\n\n# Trim titles\n");
   git(dir, "add", "docs/plans/title-trim.md"); git(dir, "commit", "-qm", "docs: mark tests not affected");
   t = gourd(dir, ["tests-check"], { env: HEADONLY });
   check("tests gate: an explained exemption passes and is shown", t.code === 0 && t.out.includes("renames an internal variable"), t.out);
@@ -391,9 +391,96 @@ scenario("agent loop: branch, plan, red, green, docs, commit", () => {
   write(join(dir, "src/notes.mjs"), read(join(dir, "src/notes.mjs")).replace("createNote(title)", "createNote(title /* trimmed */)"));
   v = gourd(dir, ["verify"]);
   check("a code-only change without a plan fails", v.code === 1 && failingChecks(v.out).includes("plan"), v.out);
-  write(join(dir, "docs/plans/rename.md"), "---\nbranch: refactor/rename\ndocs: not-affected\ntests: not-affected\ntests_reason: Adds a comment only.\n---\n\n# Rename\n\nInternal comment only; no behaviour changes.\n");
+  write(join(dir, "docs/plans/rename.md"), "---\nstatus: created\nbranch: refactor/rename\ndocs: not-affected\ntests: not-affected\ntests_reason: Adds a comment only.\n---\n\n# Rename\n\nInternal comment only; no behaviour changes.\n");
   v = gourd(dir, ["verify"]);
   check("plan with docs: not-affected lets a docs-free change pass", v.code === 0, v.out);
+});
+
+scenario("plan status: lifecycle, criteria, land and lock", () => {
+  const dir = fresh("plan-status");
+  create([dir, "--config", answers(dir, { project: { name: "Lists" }, agents: ["claude"], commit: true })]);
+  const tpl = read(join(dir, ".gourd/templates/plan.md"));
+  check("the plan template starts as created", /^---\n(?:.*\n)*?status: created\n(?:.*\n)*?---\n/.test(tpl), tpl);
+
+  git(dir, "switch", "-qc", "feat/share");
+  write(join(dir, "src/share.mjs"), "export const shareLink = (id) => `/l/${id}`;\n");
+  write(join(dir, "src/share.test.mjs"), "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { shareLink } from './share.mjs';\ntest('shares by link', () => assert.equal(shareLink(7), '/l/7'));\n");
+  setCommands(dir, { build: "node --check src/share.mjs", test: "node --test src/*.test.mjs" });
+  appendFileSync(join(dir, "docs/architecture/overview.md"), "\nLists are shared by link through `shareLink`.\n");
+  const UNTICKED = "- [ ] A list can be shared by link.\n";
+  const TICKED = "- [x] A list can be shared by link.\n";
+  const plan = (fm, criteria = UNTICKED, name = "share", branch = "feat/share") =>
+    write(join(dir, `docs/plans/${name}.md`), `---\nbranch: ${branch}\n${fm}---\n\n# Share\n\n## Acceptance criteria\n\n${criteria}\n## Test list\n\n- [ ] A box outside the criteria doesn't count.\n`);
+  const planFails = (r, text) => r.code === 1 && failingChecks(r.out).includes("plan") && r.out.includes(text);
+
+  plan("");
+  let v = gourd(dir, ["verify"]);
+  check("a plan without a status fails", planFails(v, "no status"), v.out);
+  plan("status: done\n");
+  v = gourd(dir, ["verify"]);
+  check("an unknown status fails", planFails(v, 'unknown status "done"'), v.out);
+  plan("status: created\n");
+  v = gourd(dir, ["verify"]);
+  check("a created plan passes plain verify (work in progress pushes)", v.code === 0, v.out);
+  v = gourd(dir, ["plan-check", "--land"]);
+  check("--land fails while the plan is still created", v.code === 1 && v.out.includes("still created"), v.out);
+  v = gourd(dir, ["verify", "--land"]);
+  check("verify --land fails on it as 'plan'", planFails(v, "still created"), v.out);
+
+  plan("status: implemented\n");
+  v = gourd(dir, ["verify"]);
+  check("implemented with an unticked criterion fails", planFails(v, "1 acceptance criterion unticked"), v.out);
+  plan("status: implemented\n", "Sharing works.\n");
+  v = gourd(dir, ["verify"]);
+  check("implemented with no acceptance criteria boxes fails", planFails(v, "no acceptance criteria"), v.out);
+  plan("status: implemented\n", TICKED);
+  v = gourd(dir, ["verify", "--land"]);
+  check("implemented with every criterion ticked lands (boxes outside the section ignored)", v.code === 0, v.out);
+
+  plan("status: superseded\n");
+  v = gourd(dir, ["plan-check"]);
+  check("superseded without superseded_by fails", v.code === 1 && v.out.includes("superseded_by"), v.out);
+  plan("status: superseded\nsuperseded_by: share-v9\n");
+  v = gourd(dir, ["plan-check"]);
+  check("superseded_by naming a missing plan fails", v.code === 1 && v.out.includes("share-v9") && v.out.includes("doesn't exist"), v.out);
+  plan("status: created\n", UNTICKED, "share-v2", "feat/share-v2");
+  plan("status: superseded\nsuperseded_by: share-v2\n");
+  v = gourd(dir, ["plan-check"]);
+  check("code changes on a superseded plan fail", v.code === 1 && v.out.includes("needs a live plan") && !v.out.includes("superseded_by"), v.out);
+  unlinkSync(join(dir, "docs/plans/share-v2.md"));
+  plan("status: rejected\n");
+  v = gourd(dir, ["plan-check"]);
+  check("rejected without rejected_reason fails", v.code === 1 && v.out.includes("rejected_reason"), v.out);
+  plan("status: rejected\nrejected_reason: Links leak private lists.\n");
+  v = gourd(dir, ["plan-check"]);
+  check("code changes on a rejected plan fail", v.code === 1 && v.out.includes("needs a live plan"), v.out);
+
+  plan("status: implemented\n", TICKED);
+  git(dir, "add", "-A");
+  const c = git(dir, "commit", "-qm", "feat(lists): share a list by link");
+  check("the implemented plan commits", c.code === 0, c.out);
+
+  // A rejected plan with no code can still land, to record the decision.
+  git(dir, "switch", "-qc", "docs/reject-export", "main");
+  plan("status: rejected\nrejected_reason: Export moves to the reporting service.\n", UNTICKED, "reject-export", "docs/reject-export");
+  v = gourd(dir, ["verify", "--land"]);
+  check("a docs-only branch can land a rejected plan", v.code === 0, v.out);
+  git(dir, "switch", "-q", "feat/share");
+  sh("rm", ["-f", join(dir, "docs/plans/reject-export.md")]);
+
+  // Landed: the plan is resolved on main and locked from here on.
+  git(dir, "switch", "-q", "main"); git(dir, "merge", "-q", "--ff-only", "feat/share");
+  git(dir, "switch", "-qc", "fix/share-wording");
+  const payload = (file) => JSON.stringify({ tool_name: "Edit", cwd: dir, tool_input: { file_path: file } });
+  let g = gourd(dir, ["guard", "claude"], { input: payload(join(dir, "docs/plans/share.md")) });
+  check("the guard denies edits to an implemented plan", g.out.includes('"permissionDecision":"deny"') && g.out.includes("implemented"), g.out);
+  g = gourd(dir, ["guard", "claude"], { input: payload("docs/plans/share.md") });
+  check("the guard resolves a relative plan path too", g.out.includes('"permissionDecision":"deny"'), g.out);
+  g = gourd(dir, ["guard", "claude"], { input: payload(join(dir, "docs/plans/share-wording.md")) });
+  check("the guard allows writing a new plan", g.code === 0 && !g.out.trim(), g.out);
+  write(join(dir, "docs/plans/share.md"), read(join(dir, "docs/plans/share.md")).replace("# Share", "# Share lists"));
+  v = gourd(dir, ["verify"]);
+  check("verify fails when a plan resolved on main is changed", planFails(v, "locked"), v.out);
 });
 
 scenario("re-run: upgrade, drift repair, user content preserved", () => {
@@ -484,7 +571,7 @@ scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run",
   write(join(dir, "src/a.mjs"), "export const ok = () => true;\n");
   write(join(dir, "src/a.test.mjs"), "import { test } from 'node:test';\nimport assert from 'node:assert';\nimport { ok } from './a.mjs';\ntest('ok', () => assert.ok(ok()));\n");
   setCommands(dir, { build: "node --check src/a.mjs", test: "node --test src/*.test.mjs" });
-  write(join(dir, "docs/plans/health.md"), "---\nbranch: feat/health\n---\n\n# Health\n");
+  write(join(dir, "docs/plans/health.md"), "---\nstatus: implemented\nbranch: feat/health\n---\n\n# Health\n\n## Acceptance criteria\n\n- [x] The app answers ok().\n");
   appendFileSync(join(dir, "docs/architecture/overview.md"), "\nThe app answers `ok()`.\n");
   git(dir, "add", "-A"); git(dir, "commit", "-qm", "feat: add health check");
   const pushed = git(dir, "push", "-q", "-u", "origin", "feat/health");
@@ -502,14 +589,14 @@ scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run",
 
   const ci = join(WORK, "ci-checkout");
   sh("git", ["clone", "-q", remote, ci]); git(ci, "checkout", "-q", "--detach", "origin/feat/health");
-  v = gourd(ci, ["verify"], { env: { CI: "true", GOURD_BASE: base } });
+  v = gourd(ci, ["verify", "--land"], { env: { CI: "true", GOURD_BASE: base } });
   check("CI run (detached, GOURD_BASE set) passes", v.code === 0, v.out);
   check("CI ran the build and tests from the manifest", v.out.includes("pass  build") && v.out.includes("pass  test"), v.out);
   writeFileSync(join(ci, "src/a.mjs"), "export const ok = () => false;\n");
   v = gourd(ci, ["verify"], { env: { CI: "true", GOURD_BASE: base } });
   check("CI fails when a test breaks", v.code === 1 && failingChecks(v.out).includes("test"), v.out);
   const wf = read(join(dir, ".github/workflows/gourd.yml"));
-  check("workflow runs gourd verify with the PR base and branch", wf.includes(".gourd/bin/gourd verify") && wf.includes("GOURD_BASE") && wf.includes("GOURD_BRANCH: ${{ github.head_ref }}"));
+  check("workflow runs gourd verify with the PR base and branch", wf.includes(".gourd/bin/gourd verify --land") && wf.includes("GOURD_BASE") && wf.includes("GOURD_BRANCH: ${{ github.head_ref }}"));
 });
 
 scenario("humanizer: linked to its repo, required, updated from upstream", () => {

@@ -88,11 +88,11 @@ flowchart LR
 ```
 
 1. **Branch.** The agent checks first. No commits or pushes on `main`.
-2. **Plan.** `docs/plans/<slug>.md`, named after the branch, with acceptance criteria and a test list.
+2. **Plan.** `docs/plans/<slug>.md`, named after the branch, with acceptance criteria, a test list and `status: created`.
 3. **Tests first.** For every code change, UI or not. Run them and see them fail for the right reason.
 4. **Green.** `gourd verify` passes: the build and tests in the manifest, and every gate.
 5. **Docs.** Wiki and architecture describe the system as it is now, then go through humanizer. A significant decision gets an ADR.
-6. **Hand over.** The agent says the work is ready and suggests a Conventional Commit message. The person commits.
+6. **Hand over.** The agent ticks each acceptance criterion that is met and, when all are, sets the plan to `status: implemented`. It says the work is ready and suggests a Conventional Commit message. The person commits.
 7. **Land.** Rebase onto `main`, open a PR, wait for the checks, merge with Rebase and merge.
 
 The first task that adds code also sets `commands.build` and `commands.test` in the manifest, and records the stack it chose in an ADR.
@@ -102,14 +102,16 @@ The first task that adds code also sets `commands.build` and `commands.test` in 
 | Gate | Where | Fails when |
 | --- | --- | --- |
 | No work on main | pre-commit, pre-push, Claude Code hook | a commit or push targets `main`, or Claude edits a file while on `main` |
+| Resolved plans are locked | agent hook, `gourd verify` | an agent edits a plan whose status is `implemented`, `superseded` or `rejected`; a branch changes or deletes a plan resolved on its base |
 | Conventional Commits | commit-msg | the message doesn't follow the format |
-| Plan | `gourd verify` | a branch changes code and has no plan: none named after the branch, and none changed on the branch that names it in its frontmatter |
+| Plan | `gourd verify` | a branch changes code and has no plan: none named after the branch, and none changed on the branch that names it in its frontmatter; a plan the branch touches, or its own, has no status or one other than `created`, `implemented`, `superseded`, `rejected`; an `implemented` plan has an unticked or no acceptance criterion; `superseded` lacks a `superseded_by` that exists; `rejected` lacks a `rejected_reason`; the branch changes code while its plan is `superseded` or `rejected` |
+| Land | `gourd verify --land` (CI, gourd-land) | the branch's plan is still `created` |
 | Tests | `gourd verify` | code changes and no test does, unless the plan sets `tests: not-affected` with a `tests_reason` |
 | Docs | `gourd verify` | code changes and no current-state doc or decision does, unless the plan sets `docs: not-affected`; history phrasing or malformed Mermaid in a doc the branch changed |
 | Build and tests | `gourd verify` | `commands.build` or `commands.test` fails (skipped until they're set) |
 | Wiring | `gourd verify` | an agent's links, the managed blocks, the hooks or humanizer are missing |
 
-Code is any changed file outside `docs/`, `.gourd/`, the agents' folders, `.github/` and prose files. In CI the branch name comes from `GOURD_BRANCH` or `GITHUB_HEAD_REF`. The pre-push hook runs `gourd verify`; with CI, so does every pull request.
+Code is any changed file outside `docs/`, `.gourd/`, the agents' folders, `.github/` and prose files. In CI the branch name comes from `GOURD_BRANCH` or `GITHUB_HEAD_REF`. The pre-push hook runs `gourd verify`, so work in progress still pushes; with CI, every pull request runs `gourd verify --land`.
 
 ## Skills
 
