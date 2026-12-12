@@ -616,6 +616,8 @@ scenario("fresh clone and CI: links survive, hooks need one sync, CI gates run",
   v = gourd(ci, ["verify"], { env: { CI: "true", GOURD_BASE: base } });
   check("CI fails when a test breaks", v.code === 1 && failingChecks(v.out).includes("test"), v.out);
   const wf = read(join(dir, ".github/workflows/gourd.yml"));
+  const adr = read(join(dir, "docs/adr/0002-engineering-process.md"));
+  check("the day-one ADR says CI runs verify --land and plans carry a status", adr.includes("gourd verify --land") && adr.includes("status"), adr);
   check("workflow runs gourd verify with the PR base and branch", wf.includes(".gourd/bin/gourd verify --land") && wf.includes("GOURD_BASE") && wf.includes("GOURD_BRANCH: ${{ github.head_ref }}"));
 });
 

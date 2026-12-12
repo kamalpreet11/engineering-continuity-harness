@@ -78,6 +78,35 @@ Review the changes, commit them (`chore: adopt bittergourd`) and open a pull req
 
 From then on every task follows the loop: branch, plan, tests first, code, docs, and a pull request. Commits and pushes to `main` are blocked, and `gourd verify` runs before every push.
 
+## Upgrading a Bittergourd project
+
+`gourd upgrade` gets the new version from the Bittergourd clone that set the project up. Setup writes that clone's path to `.gourd/local/bittergourd-home`, and upgrade runs the wizard from there, so whatever that clone has checked out is what the project gets. Keep it on an up-to-date `main`:
+
+```sh
+cd ../bittergourd && git switch main && git pull
+```
+
+To use a different clone, set `BITTERGOURD_HOME=/path/to/bittergourd`. npm is the fallback once Bittergourd is published there.
+
+Then, in the project, upgrade on a branch, since commits on `main` are blocked:
+
+```sh
+git switch -c chore/upgrade-bittergourd
+.gourd/bin/gourd upgrade --yes
+.gourd/bin/gourd verify
+```
+
+Without `--yes`, upgrade asks the setup questions again with your answers selected, so you can turn on CI or change agents. It refreshes `.gourd/`, the gourd blocks in `AGENTS.md` and `CLAUDE.md`, and the CI workflow. Your code, docs and plans are never touched.
+
+From v0.3.1, every plan in `docs/plans/` needs a status, and `verify` names each plan that has none. Give each one the status its work has reached:
+
+- `created`: the work is still to do.
+- `implemented`: the work landed. Check each acceptance criterion against the code and tick it; every box must be ticked.
+- `rejected`, with a `rejected_reason:` line: the work was dropped.
+- `superseded`, with `superseded_by:` naming the plan that replaced it.
+
+`.gourd/bin/gourd plan-check` shows what is still missing. Plans that already have a resolved status are left as they are, even if they predate the acceptance-criteria boxes. When `verify` passes, commit (`chore: upgrade bittergourd`), push and merge.
+
 ## How a task runs
 
 ```mermaid
