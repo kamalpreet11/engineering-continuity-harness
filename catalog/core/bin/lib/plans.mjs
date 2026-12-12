@@ -48,12 +48,21 @@ function planRef(ref) {
 
 const STATUS_LIST = "created, implemented, superseded or rejected";
 
-// What is wrong with one plan's status, as messages for `gourd verify`.
+// Every plan in the folder, touched or not, has one of the four statuses.
+export function statusProblem(rel, text) {
+  const status = planStatus(text);
+  if (!status) return `${rel} has no status. Add "status: created" to its frontmatter, or the status its work has reached (${STATUS_LIST}).`;
+  if (!PLAN_STATUSES.includes(status)) return `${rel} has unknown status "${status}". Use ${STATUS_LIST}.`;
+  return null;
+}
+
+// What is wrong with one plan the branch touches, as messages for `gourd verify`:
+// a valid status, and everything that status needs.
 export function planProblems(root, rel, text) {
+  const missing = statusProblem(rel, text);
+  if (missing) return [missing];
   const { data, body } = parseFrontmatter(text);
   const status = String(data.status ?? "").trim();
-  if (!status) return [`${rel} has no status. Add "status: created" to its frontmatter (${STATUS_LIST}).`];
-  if (!PLAN_STATUSES.includes(status)) return [`${rel} has unknown status "${status}". Use ${STATUS_LIST}.`];
 
   if (status === "implemented") {
     const { ticked, unticked } = acceptanceCriteria(body);

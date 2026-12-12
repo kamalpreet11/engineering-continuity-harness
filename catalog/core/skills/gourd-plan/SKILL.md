@@ -31,4 +31,4 @@ Changing the status away from `created` is the last edit the plan gets. Make it 
 
 ## Gate
 
-`.gourd/bin/gourd verify` fails when a branch changes code and its plan file is missing, when it changes code without changing tests (unless the plan sets `tests: not-affected` with a reason), and when a plan it touches has no status, an unknown one, or lacks what its status needs. Code changes on a branch whose plan is `superseded` or `rejected` fail too. `gourd verify --land`, which CI and gourd-land run, also fails while the branch's plan is still `created`.
+`.gourd/bin/gourd verify` fails when a branch changes code and its plan file is missing, when it changes code without changing tests (unless the plan sets `tests: not-affected` with a reason), when any plan in `docs/plans/` has no status or an unknown one, and when a plan the branch touches lacks what its status needs. Code changes on a branch whose plan is `superseded` or `rejected` fail too. `gourd verify --land`, which CI and gourd-land run, also fails while the branch's plan is still `created`.

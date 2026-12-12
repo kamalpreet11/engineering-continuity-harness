@@ -2,12 +2,12 @@
 // Each check returns { name, status: "pass" | "fail" | "skip", details: [] }.
 
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { git, currentBranch, hasCommits, MAIN_BRANCHES } from "./git.mjs";
 import { readText, listFiles } from "./fsutil.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { LAYOUT } from "./manifest.mjs";
-import { isPlanFile, planStatus, planProblems, lockProblem } from "./plans.mjs";
+import { isPlanFile, planStatus, planProblems, statusProblem, lockProblem } from "./plans.mjs";
 
 // A path is under an entry when it is the entry (a file) or inside it (a folder).
 export const under = (f, entry) => { const e = entry.replace(/\/+$/, ""); return e === "." || f === e || f.startsWith(`${e}/`); };
@@ -106,9 +106,9 @@ export function testsCheck(root, manifest, changes = changedFiles(root)) {
   };
 }
 
-// The plan gate. A branch that changes code needs a plan; every plan the branch
-// touches (and its own) has a valid status; a plan resolved on the base stays as
-// it landed. With land, the branch's own plan must be resolved too: a pull
+// The plan gate. A branch that changes code needs a plan; every plan in the
+// folder has a valid status; every plan the branch touches (and its own) also has
+// what its status needs; a plan resolved on the base stays as it landed. With land, the branch's own plan must be resolved too: a pull
 // request lands finished work, not a plan that is still created.
 export function planCheck(root, manifest, changes = changedFiles(root), { land = false } = {}) {
   const { branch, base, files } = changes;
@@ -118,7 +118,8 @@ export function planCheck(root, manifest, changes = changedFiles(root), { land =
   if (onMain && code.length) return { name: "plan", status: "fail", details: [`on ${branch} with code changes. Switch to a branch first: git switch -c feat/<slug>`] };
 
   const own = onMain ? null : findPlan(root, branch, files);
-  const problems = statusProblems(root, base, [...new Set([...files.filter(isPlanFile), ...(own ? [own] : [])])].sort());
+  const touched = [...new Set([...files.filter(isPlanFile), ...(own ? [own] : [])])].sort();
+  const problems = [...statusProblems(root, base, touched), ...untouchedProblems(root, touched)];
 
   if (onMain) return problems.length ? { name: "plan", status: "fail", details: problems } : { name: "plan", status: "pass", details: [`on ${branch}, no code changes`] };
   if (!own) {
@@ -135,6 +136,17 @@ export function planCheck(root, manifest, changes = changedFiles(root), { land =
     problems.push(`${own} is still created. A branch lands finished work: when every acceptance criterion is met, tick it and set "status: implemented" (gourd-task, step 6).`);
   }
   return problems.length ? { name: "plan", status: "fail", details: problems } : { name: "plan", status: "pass", details: [`${own} (${status})`] };
+}
+
+// Plans the branch didn't touch only need a valid status. One already resolved is
+// history: it isn't rechecked against rules newer than it (and it's locked anyway).
+function untouchedProblems(root, touched) {
+  let names = [];
+  try { names = readdirSync(join(root, LAYOUT.plans_dir)).sort(); } catch { return []; }
+  return names.map((n) => `${LAYOUT.plans_dir}/${n}`)
+    .filter((rel) => isPlanFile(rel) && !touched.includes(rel))
+    .map((rel) => statusProblem(rel, readText(join(root, rel), "")))
+    .filter(Boolean);
 }
 
 function statusProblems(root, base, plans) {
