@@ -47,6 +47,7 @@ Commands, agents and skills that are project tooling rather than process (deploy
 Write `docs/plans/adopt-bittergourd.md` from `.gourd/templates/plan.md`, with this frontmatter:
 
 ```yaml
+status: created
 branch: chore/adopt-bittergourd
 tests: not-affected
 tests_reason: Moves instructions, docs and hooks to Bittergourd's layout; no behaviour changes.
@@ -73,7 +74,7 @@ Use `git mv` for every move, so history follows the file.
 | How the system is built | `docs/architecture/` (a root `ARCHITECTURE.md` becomes `docs/architecture/overview.md`) |
 | How to set up, run and operate it | `docs/wiki/` |
 | Decisions and their reasons | `docs/adr/`, as `NNNN-title.md`. Keep existing numbers; number unnumbered ones by date |
-| Plans | `docs/plans/`, keeping their names |
+| Plans | `docs/plans/`, keeping their names. Each gets a `status:` (see gourd-plan): map the old lifecycle where there is one (abandoned or dropped becomes `rejected` with a `rejected_reason`). Ask the owner about any plan whose outcome you can't tell |
 | `CLAUDE.md` | Only the gourd block (`@AGENTS.md`) |
 | Cursor, Copilot and other tools' rule files | Their content moves to `AGENTS.md`; the files go, except gourd's own |
 

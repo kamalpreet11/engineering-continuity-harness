@@ -13,6 +13,7 @@ import { sync } from "./lib/sync.mjs";
 import { outsideProblems, installOutsideSkills } from "./lib/external.mjs";
 import { planCheck, docsCheck, testsCheck, changedFiles } from "./lib/checks.mjs";
 import { doctor } from "./lib/doctor.mjs";
+import { statusOnDisk, RESOLVED_STATUSES } from "./lib/plans.mjs";
 import { git, currentBranch, repoRoot, probeRemote, remoteHint, MAIN_BRANCHES } from "./lib/git.mjs";
 import { checkCommitMessage } from "./lib/commit.mjs";
 
@@ -70,7 +71,7 @@ function verify() {
   }
 
   const changes = changedFiles(ROOT);
-  results.push(planCheck(ROOT, manifest, changes));
+  results.push(planCheck(ROOT, manifest, changes, { land: flag("--land") }));
   results.push(testsCheck(ROOT, manifest, changes));
   results.push(docsCheck(ROOT, manifest, changes));
   const { problems } = sync(ROOT, { check: true });
@@ -119,7 +120,8 @@ async function hook(name, hookArgs) {
   }
 }
 
-// Claude Code PreToolUse hook: block file edits while on main.
+// Agent hook (Claude Code PreToolUse and the others): block file edits while on
+// main, and edits to a plan that is already implemented, superseded or rejected.
 async function guard(agent) {
   let data = "";
   for await (const chunk of process.stdin) data += chunk;
@@ -131,10 +133,18 @@ async function guard(agent) {
   const file = input.tool_input?.file_path || input.tool_input?.notebook_path || input.tool_input?.path || "";
   const root = repoRoot(cwd);
   const abs = file ? (isAbsolute(file) ? file : resolve(cwd, file)) : "";
-  if (abs && relative(root, abs).startsWith("..")) process.exit(0); // outside the repo
+  const rel = abs ? relative(root, abs).split("\\").join("/") : "";
+  if (rel.startsWith("..")) process.exit(0); // outside the repo
+  const status = rel ? statusOnDisk(root, rel) : "";
+  if (RESOLVED_STATUSES.includes(status)) {
+    deny(agent, `Bittergourd: ${rel} is ${status}, and a resolved plan is never edited again. Write a new plan for new work (see .gourd/skills/gourd-plan/SKILL.md).`);
+  }
   const branch = currentBranch(root);
   if (!MAIN_BRANCHES.includes(branch)) process.exit(0);
-  const reason = `Bittergourd: you are on ${branch}. Work happens on a branch. Run \`git switch -c feat/<slug>\` (see .gourd/skills/gourd-task/SKILL.md), then retry the edit.`;
+  deny(agent, `Bittergourd: you are on ${branch}. Work happens on a branch. Run \`git switch -c feat/<slug>\` (see .gourd/skills/gourd-task/SKILL.md), then retry the edit.`);
+}
+
+function deny(agent, reason) {
   if (agent === "claude") {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }));
     process.exit(0);
@@ -218,7 +228,9 @@ function forward(sub) {
 
 const HELP = `gourd: Bittergourd harness CLI
 
-  verify              the project's build and tests (commands in the manifest), plus all gates
+  verify [--land]     the project's build and tests (commands in the manifest), plus all gates;
+                      --land also needs the branch's plan resolved (CI and gourd-land use it)
+  plan-check [--land] the branch has a plan, and every plan it touches has a valid status
   docs-check          docs match the code, and wiki/architecture stay present tense
   tests-check         code changes come with test changes (TDD for all code, UI or not)
   doctor              tools on this machine, wiring in this repo, stale guides
@@ -228,11 +240,12 @@ const HELP = `gourd: Bittergourd harness CLI
   adopt status        while an existing project moves over: what still has the old layout
   adopt finish [--keep <path>]  end the adoption: check, turn on the hooks, verify
   hook <name> [args]  run a git hook (used by .gourd/hooks)
-  guard <agent>       agent hook: block edits on main
+  guard <agent>       agent hook: block edits on main and edits to resolved plans
 `;
 
 switch (cmd) {
   case "verify": verify(); break;
+  case "plan-check": printCheck(planCheck(ROOT, manifestOrDie(), changedFiles(ROOT), { land: flag("--land") })); break;
   case "docs-check": printCheck(docsCheck(ROOT, manifestOrDie())); break;
   case "tests-check": printCheck(testsCheck(ROOT, manifestOrDie())); break;
   case "doctor": {

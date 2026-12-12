@@ -8,7 +8,7 @@ status: verified
 
 | Doc | Lives in | Rule |
 | --- | --- | --- |
-| Plan | `docs/plans/<slug>.md` | One per task: acceptance criteria and a test list |
+| Plan | `docs/plans/<slug>.md` | One per task: acceptance criteria and a test list. `status:` is `created`, `implemented`, `superseded` or `rejected`, and a resolved plan is never edited |
 | Wiki | `docs/wiki/` | For people: getting started, running tests, how-tos. Present tense only |
 | Architecture | `docs/architecture/` | The current system design, with Mermaid diagrams. Present tense only |
 | ADR | `docs/adr/` | The only place for "why". Never edited once accepted; a new ADR supersedes an old one |

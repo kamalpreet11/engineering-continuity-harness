@@ -44,7 +44,9 @@ export function plansReadme() {
 
 One plan per task, named after the branch: \`feat/notes-api\` → \`notes-api.md\`. Start from \`.gourd/templates/plan.md\`; the gourd-plan skill writes it.
 
-A plan holds the acceptance criteria and the test list. \`gourd verify\` fails when a branch changes code and its plan is missing.
+A plan holds the acceptance criteria and the test list, and a \`status\`: \`created\` while the work is live, \`implemented\` once every acceptance criterion is ticked, or \`superseded\` or \`rejected\` if it is dropped. A resolved plan is never edited again; new work gets a new plan.
+
+\`gourd verify\` fails when a branch changes code and its plan is missing, or when a plan it touches has a missing or incomplete status. A pull request lands only when its plan is resolved (\`gourd verify --land\`).
 `;
 }
 
@@ -128,7 +130,8 @@ Until the project has code, the commands are empty and \`gourd verify\` skips th
 }
 
 export function ciWorkflow() {
-  return `# Managed by Bittergourd. Runs the same gates as \`gourd verify\` on every PR and on main.
+  return `# Managed by Bittergourd. Runs the same gates as \`gourd verify\` on every PR and on main;
+# --land also needs the branch's plan resolved, so a PR goes green only when its plan is done.
 name: gourd
 on:
   pull_request:
@@ -145,7 +148,7 @@ jobs:
         with:
           node-version: 22
       - name: gourd verify
-        run: .gourd/bin/gourd verify
+        run: .gourd/bin/gourd verify --land
         env:
           GOURD_BASE: \${{ github.event.pull_request.base.sha }}
           GOURD_BRANCH: \${{ github.head_ref }}

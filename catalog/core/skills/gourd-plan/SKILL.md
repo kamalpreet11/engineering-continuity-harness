@@ -12,9 +12,23 @@ description: "Use when a task has no plan in docs/plans/ yet. Writes the plan fr
    - **Test list:** for every acceptance criterion, UI or not, the tests that prove it: unit, integration (endpoints, databases, HTTP), migration, and end-to-end flows for user journeys. Name them; they become the first code you write. If the change genuinely has no testable behaviour (build config, a pure rename), set `tests: not-affected` in the frontmatter and a one-sentence `tests_reason`.
    - **Docs affected:** which wiki and architecture pages change. If none do, set `docs: not-affected` in the frontmatter and say why in one sentence.
    - **Out of scope:** what you are deliberately not doing.
+   - **Status:** leave `status: created`. It stays that way while the work is live.
 3. Keep it short. A plan is a page, not a design doc. Decisions with lasting consequences go in an ADR (gourd-adr) and the plan links to it.
 4. Show the plan to the user and wait for a go-ahead before writing tests, unless they already told you to proceed.
 
+## Status
+
+A plan is always in one of four states, set in its frontmatter:
+
+| Status | When | Also needs |
+| --- | --- | --- |
+| `created` | The work is live. The only state in which the plan is edited. | |
+| `implemented` | Every acceptance criterion is met and its box ticked. | No `- [ ]` left under `## Acceptance criteria` |
+| `superseded` | A newer plan replaces this one. | `superseded_by: <slug>` naming a plan that exists |
+| `rejected` | The work is dropped. | `rejected_reason:` one sentence on why |
+
+Changing the status away from `created` is the last edit the plan gets. Make it in one edit with everything the new status needs: from then on the agent guard refuses edits to the file, and `gourd verify` fails any branch that changes a plan already resolved on `main`. To change course later, write a new plan.
+
 ## Gate
 
-`.gourd/bin/gourd verify` fails when a branch changes code and its plan file is missing, and when it changes code without changing tests (unless the plan sets `tests: not-affected` with a reason).
+`.gourd/bin/gourd verify` fails when a branch changes code and its plan file is missing, when it changes code without changing tests (unless the plan sets `tests: not-affected` with a reason), and when a plan it touches has no status, an unknown one, or lacks what its status needs. Code changes on a branch whose plan is `superseded` or `rejected` fail too. `gourd verify --land`, which CI and gourd-land run, also fails while the branch's plan is still `created`.
