@@ -1,6 +1,6 @@
 {
   "name": "create-bittergourd",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Terminal wizard that turns an empty folder into a project that is production-ready on day 1 and set up for AI-assisted coding.",
   "type": "module",
   "bin": {

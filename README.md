@@ -196,4 +196,4 @@ Bittergourd has no npm dependencies and needs Node 18+ with npx, and git. Setup 
 
 ## Status
 
-v0.2.0. The loop, the gates, the four agent adapters and adopting existing projects are built and covered by the simulation. Next up is a real agent running a task end to end in a fresh project; the plan is in the [build spec](docs/bittergourd-build-spec.md), and the reasoning is in [docs/adr](docs/adr/).
+v0.3.0. The loop, the gates, plan statuses, the four agent adapters and adopting existing projects are built and covered by the simulation. Next up is a real agent running a task end to end in a fresh project; the plan is in the [build spec](docs/bittergourd-build-spec.md), and the reasoning is in [docs/adr](docs/adr/).
