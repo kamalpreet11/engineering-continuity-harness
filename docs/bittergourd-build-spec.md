@@ -1,6 +1,6 @@
 # Bittergourd: Build Spec
 
-As of Dec 11, 2026. Code: v0.3.1 on `main` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (18 scenarios, 226 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
+As of Dec 11, 2026. Code: v0.3.1 on `main` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (18 scenarios, 227 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
 
 ## What it is
 

@@ -1,6 +1,6 @@
 # Architecture overview
 
-Bittergourd has two programs that share one library: the wizard (`create-bittergourd`), which runs once per project from the npm package, and `gourd`, which is copied into every project and runs from `.gourd/bin/`.
+Bittergourd has two programs that share one library: the wizard (`create-bittergourd`), which sets a project up once and runs again for `upgrade`, and `gourd`, which is copied into every project and runs from `.gourd/bin/`. The wizard isn't on npm yet, so it runs from a clone of this repo. Setup records the clone's path in the project's `.gourd/local/bittergourd-home`, and `gourd upgrade` runs the wizard from there (or from `BITTERGOURD_HOME`), falling back to npm only when neither is found.
 
 ```mermaid
 flowchart LR
