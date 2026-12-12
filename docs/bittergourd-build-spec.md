@@ -1,6 +1,6 @@
 # Bittergourd: Build Spec
 
-As of Dec 11, 2026. Code: v0.3.0 on `main` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (18 scenarios, 221 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
+As of Dec 11, 2026. Code: v0.3.1 on `main` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (18 scenarios, 226 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
 
 ## What it is
 
@@ -104,7 +104,7 @@ The first task that adds code also sets `commands.build` and `commands.test` in 
 | No work on main | pre-commit, pre-push, Claude Code hook | a commit or push targets `main`, or Claude edits a file while on `main` |
 | Resolved plans are locked | agent hook, `gourd verify` | an agent edits a plan whose status is `implemented`, `superseded` or `rejected`; a branch changes or deletes a plan resolved on its base |
 | Conventional Commits | commit-msg | the message doesn't follow the format |
-| Plan | `gourd verify` | a branch changes code and has no plan: none named after the branch, and none changed on the branch that names it in its frontmatter; a plan the branch touches, or its own, has no status or one other than `created`, `implemented`, `superseded`, `rejected`; an `implemented` plan has an unticked or no acceptance criterion; `superseded` lacks a `superseded_by` that exists; `rejected` lacks a `rejected_reason`; the branch changes code while its plan is `superseded` or `rejected` |
+| Plan | `gourd verify` | a branch changes code and has no plan: none named after the branch, and none changed on the branch that names it in its frontmatter; any plan in the folder has no status or one other than `created`, `implemented`, `superseded`, `rejected`; among the plans the branch touches and its own, an `implemented` plan has an unticked or no acceptance criterion; `superseded` lacks a `superseded_by` that exists; `rejected` lacks a `rejected_reason`; the branch changes code while its plan is `superseded` or `rejected` |
 | Land | `gourd verify --land` (CI, gourd-land) | the branch's plan is still `created` |
 | Tests | `gourd verify` | code changes and no test does, unless the plan sets `tests: not-affected` with a `tests_reason` |
 | Docs | `gourd verify` | code changes and no current-state doc or decision does, unless the plan sets `docs: not-affected`; history phrasing or malformed Mermaid in a doc the branch changed |
@@ -178,7 +178,11 @@ Stacks, module kinds, stack guides and skills, mobile architecture, end-to-end s
 
 ### Done in v0.3
 
-- [x] Plan statuses: `created`, `implemented`, `superseded`, `rejected`, checked by `gourd verify`; `implemented` needs every acceptance criterion ticked; `gourd verify --land` (CI and gourd-land) needs the branch's plan resolved; resolved plans are locked (ADR 0011)
+- [x] Plan statuses: `created`, `implemented`, `superseded`, `rejected`, checked by `gourd verify`; `implemented` needs every acceptance criterion ticked; `gourd verify --land` (CI and gourd-land) needs the branch's plan resolved; resolved plans are locked (ADR 0012)
+
+### Done in v0.3.1
+
+- [x] Every plan in the folder needs a status, not only the ones a branch touches (ADR 0012)
 
 ### Next
 

@@ -25,7 +25,7 @@ flowchart LR
 | Generator | Copies the process skills (plus `gourd-adopt` while an adoption is pending), guides and templates; writes starting docs once for a new project; removes anything an older version left in `.gourd/` | `src/generate.mjs`, `src/skeleton.mjs` |
 | Sync | Managed blocks in AGENTS.md and the docs folder's AGENTS.md, per-agent adapters and skill links, the skills index, `core.hooksPath` (left alone while an adoption is pending) | `catalog/core/bin/lib/sync.mjs` |
 | Gates | Plan, tests changed with code, docs freshness and lint of changed docs, wiring. Code is any changed file outside docs, the harness, agent folders, CI config and prose | `catalog/core/bin/lib/checks.mjs` |
-| Plan lifecycle | A plan's `status` (`created`, `implemented`, `superseded`, `rejected`) and what each needs: ticked acceptance criteria, `superseded_by`, `rejected_reason`. Checks every plan a branch touches plus its own; `--land` needs the branch's plan resolved; a plan resolved on the base is locked, and the agent guard refuses edits to a resolved plan on disk | `catalog/core/bin/lib/plans.mjs` |
+| Plan lifecycle | A plan's `status` (`created`, `implemented`, `superseded`, `rejected`) and what each needs: ticked acceptance criteria, `superseded_by`, `rejected_reason`. Every plan in the folder needs a valid status; the plans a branch touches, plus its own, also need what their status needs; `--land` needs the branch's plan resolved; a plan resolved on the base is locked, and the agent guard refuses edits to a resolved plan on disk | `catalog/core/bin/lib/plans.mjs` |
 | Adoption | Lists what an existing project still has in the old layout (hook folders and tools, plans and decisions elsewhere, other docs folders, instructions outside AGENTS.md, missing build and test commands); `gourd adopt status` and `finish` | `catalog/core/bin/lib/adopt.mjs` |
 | Outside skills | Install humanizer with the pinned skills CLI, check it in `verify`, report upstream updates in `doctor`, restore it in `sync` | `catalog/core/bin/lib/external.mjs`, `catalog/external-skills.yaml` |
 | `gourd` CLI | verify (`--land`), plan-check, tests-check, docs-check, doctor, sync, remote, adopt, guard, hook; forwards upgrade to the package | `catalog/core/bin/gourd.mjs` |
@@ -47,6 +47,6 @@ flowchart LR
 - [0007. Only gourd's own skills in .gourd; outside skills installed with the skills CLI](../adr/0007-gourd-skills-only-outside-skills-via-skills-cli.md)
 - [0008. Bittergourd covers the AI SDLC only](../adr/0008-ai-sdlc-only.md)
 - [0010. Adoption moves the project fully to Bittergourd, led by the agent](../adr/0010-adoption-moves-the-project-to-bittergourd.md)
-- [0011. Plans have a status, and implemented means every criterion is ticked](../adr/0011-plans-have-a-status.md)
+- [0012. Every plan has a status, and implemented means every criterion is ticked](../adr/0012-every-plan-has-a-status.md)
 
-ADRs 0003, 0004, 0005 and 0009 are superseded and kept for the record.
+ADRs 0003, 0004, 0005, 0009 and 0011 are superseded and kept for the record.

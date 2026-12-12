@@ -481,6 +481,26 @@ scenario("plan status: lifecycle, criteria, land and lock", () => {
   write(join(dir, "docs/plans/share.md"), read(join(dir, "docs/plans/share.md")).replace("# Share", "# Share lists"));
   v = gourd(dir, ["verify"]);
   check("verify fails when a plan resolved on main is changed", planFails(v, "locked"), v.out);
+  git(dir, "checkout", "-q", "--", "docs/plans/share.md");
+
+  // Every plan needs a status, including plans the branch never touched.
+  git(dir, "switch", "-qc", "docs/old-plans", "main");
+  write(join(dir, "docs/plans/old-idea.md"), "---\nbranch: feat/old-idea\n---\n\n# Old idea\n");
+  write(join(dir, "docs/plans/odd-status.md"), "---\nstatus: done\n---\n\n# Odd status\n");
+  write(join(dir, "docs/plans/legacy.md"), "---\nstatus: implemented\n---\n\n# Legacy work, written before criteria boxes\n");
+  git(dir, "add", "-A"); git(dir, "commit", "-qm", "docs: add old plans");
+  git(dir, "switch", "-q", "main"); git(dir, "merge", "-q", "--ff-only", "docs/old-plans");
+  git(dir, "switch", "-qc", "chore/tidy");
+  v = gourd(dir, ["plan-check"]);
+  check("a plan the branch never touched still needs a status", v.code === 1 && v.out.includes("docs/plans/old-idea.md has no status"), v.out);
+  check("an unknown status on an untouched plan fails too", v.out.includes('docs/plans/odd-status.md has unknown status "done"'), v.out);
+  check("an untouched resolved plan isn't rechecked against the new format", !v.out.includes("legacy.md"), v.out);
+  v = gourd(dir, ["verify"]);
+  check("verify fails on it as 'plan'", planFails(v, "old-idea.md has no status"), v.out);
+  write(join(dir, "docs/plans/old-idea.md"), "---\nstatus: created\nbranch: feat/old-idea\n---\n\n# Old idea\n");
+  write(join(dir, "docs/plans/odd-status.md"), "---\nstatus: rejected\nrejected_reason: Folded into the share work.\n---\n\n# Odd status\n");
+  v = gourd(dir, ["plan-check"]);
+  check("giving them a status clears the check", v.code === 0, v.out);
 });
 
 scenario("re-run: upgrade, drift repair, user content preserved", () => {
