@@ -1,6 +1,6 @@
 # Bittergourd: Build Spec
 
-As of Dec 11, 2026. Code: v0.3.1 on `main` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (18 scenarios, 227 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
+As of Dec 21, 2026. Code: v0.4.0 on `main` of `kamalpreet11/engineering-continuity-harness`. `npm test` runs the end-to-end simulation (20 scenarios, 285 checks). The live doc at https://claude.ai/artifact/DV4xBmBBmiaYSS9E4GiPEr is out of date; this copy wins.
 
 ## What it is
 
@@ -107,7 +107,7 @@ The first task that adds code also sets `commands.build` and `commands.test` in 
 | Plan | `gourd verify` | a branch changes code and has no plan: none named after the branch, and none changed on the branch that names it in its frontmatter; any plan in the folder has no status or one other than `created`, `implemented`, `superseded`, `rejected`; among the plans the branch touches and its own, an `implemented` plan has an unticked or no acceptance criterion; `superseded` lacks a `superseded_by` that exists; `rejected` lacks a `rejected_reason`; the branch changes code while its plan is `superseded` or `rejected` |
 | Land | `gourd verify --land` (CI, gourd-land) | the branch's plan is still `created` |
 | Tests | `gourd verify` | code changes and no test does, unless the plan sets `tests: not-affected` with a `tests_reason` |
-| Docs | `gourd verify` | code changes and no current-state doc or decision does, unless the plan sets `docs: not-affected`; history phrasing or malformed Mermaid in a doc the branch changed |
+| Docs | `gourd verify` | code changes and the plan has no `## Wiki` section, an entry didn't happen, a changed page isn't listed, or a page whose `covers` match the changed code is neither changed nor kept with a reason; any `covers` pattern matches no file; history phrasing, malformed Mermaid, broken links, or a new wiki page unreachable from `docs/wiki/README.md` in a doc the branch changed (ADR 0013) |
 | Build and tests | `gourd verify` | `commands.build` or `commands.test` fails (skipped until they're set) |
 | Wiring | `gourd verify` | an agent's links, the managed blocks, the hooks or humanizer are missing |
 
@@ -183,6 +183,10 @@ Stacks, module kinds, stack guides and skills, mobile architecture, end-to-end s
 ### Done in v0.3.1
 
 - [x] Every plan in the folder needs a status, not only the ones a branch touches (ADR 0012)
+
+### Done in v0.4.0
+
+- [x] The wiki is the project's atlas: a `## Wiki` section in every plan, checked both ways; `covers` on pages, with the tripwire; `docs/wiki/README.md` as the front page; `gourd docs-audit` and the audit in `gourd-docs` (ADR 0013)
 
 ### Next
 

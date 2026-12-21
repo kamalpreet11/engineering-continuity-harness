@@ -11,7 +11,8 @@ import { readText, removeDir } from "./lib/fsutil.mjs";
 import { leftovers, isPending } from "./lib/adopt.mjs";
 import { sync } from "./lib/sync.mjs";
 import { outsideProblems, installOutsideSkills } from "./lib/external.mjs";
-import { planCheck, docsCheck, testsCheck, changedFiles } from "./lib/checks.mjs";
+import { planCheck, docsCheck, testsCheck, changedFiles, isCode, isTestPath } from "./lib/checks.mjs";
+import { docsAudit } from "./lib/wiki.mjs";
 import { doctor } from "./lib/doctor.mjs";
 import { statusOnDisk, RESOLVED_STATUSES } from "./lib/plans.mjs";
 import { git, currentBranch, repoRoot, probeRemote, remoteHint, MAIN_BRANCHES } from "./lib/git.mjs";
@@ -231,7 +232,10 @@ const HELP = `gourd: Bittergourd harness CLI
   verify [--land]     the project's build and tests (commands in the manifest), plus all gates;
                       --land also needs the branch's plan resolved (CI and gourd-land use it)
   plan-check [--land] the branch has a plan, and every plan it touches has a valid status
-  docs-check          docs match the code, and wiki/architecture stay present tense
+  docs-check          the branch's docs: the plan's ## Wiki section, pages covering changed code,
+                      lint of changed pages (present tense, Mermaid, links, reachable from the wiki index)
+  docs-audit          the whole wiki and architecture: lint, links, reachability, dead covers;
+                      lists code no page covers
   tests-check         code changes come with test changes (TDD for all code, UI or not)
   doctor              tools on this machine, wiring in this repo, stale guides
   sync [--check]      re-apply AGENTS.md, adapters, skill links and git hooks; restore pinned outside skills
@@ -247,6 +251,7 @@ switch (cmd) {
   case "verify": verify(); break;
   case "plan-check": printCheck(planCheck(ROOT, manifestOrDie(), changedFiles(ROOT), { land: flag("--land") })); break;
   case "docs-check": printCheck(docsCheck(ROOT, manifestOrDie())); break;
+  case "docs-audit": printCheck(docsAudit(ROOT, (f) => isCode(f) && !isTestPath(f))); break;
   case "tests-check": printCheck(testsCheck(ROOT, manifestOrDie())); break;
   case "doctor": {
     const items = doctor(ROOT, manifestOrDie());

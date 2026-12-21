@@ -1,13 +1,15 @@
-// The gates behind `gourd verify`: plan and its status, tests changed with code, docs freshness and lint.
+// The gates behind `gourd verify`: plan and its status, tests changed with code, and the docs:
+// the plan's "## Wiki" section, pages that cover changed code, and lint of changed docs.
 // Each check returns { name, status: "pass" | "fail" | "skip", details: [] }.
 
 import { join } from "node:path";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { git, currentBranch, hasCommits, MAIN_BRANCHES } from "./git.mjs";
 import { readText, listFiles } from "./fsutil.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { LAYOUT } from "./manifest.mjs";
-import { isPlanFile, planStatus, planProblems, statusProblem, lockProblem } from "./plans.mjs";
+import { isPlanFile, planStatus, planProblems, statusProblem, lockProblem, wikiSection, RESOLVED_STATUSES } from "./plans.mjs";
+import { docPages, coverageOf, coveringPages, deadCovers, projectFiles, pageChanges, lintPage, reachableWiki, isWikiPage, pageLinks, WIKI_INDEX, MISSING_INDEX, unreachable } from "./wiki.mjs";
 
 // A path is under an entry when it is the entry (a file) or inside it (a folder).
 export const under = (f, entry) => { const e = entry.replace(/\/+$/, ""); return e === "." || f === e || f.startsWith(`${e}/`); };
@@ -18,9 +20,6 @@ const NOT_CODE_FILES = ["skills-lock.json", ".gitignore", "LICENSE", "AGENTS.md"
 export function isCode(f) {
   return ![...NOT_CODE_DIRS, LAYOUT.docs_root].some((d) => under(f, d)) && !NOT_CODE_FILES.includes(f.split("/").pop()) && !/\.(md|mdx|txt)$/i.test(f);
 }
-
-// Doc changes that count as keeping the docs current: current-state docs and decisions.
-const DOC_ENTRIES = [...LAYOUT.current_state, LAYOUT.adr_dir];
 
 // "feat/notes-api" -> "notes-api". A branch without a type prefix maps to itself.
 export function planSlug(branch) {
@@ -35,10 +34,17 @@ export function planPath(branch) {
 // branch whose frontmatter names the branch.
 export function findPlan(root, branch, files) {
   const named = planPath(branch);
-  if (existsSync(join(root, named))) return named;
   const touched = files.filter((f) => isPlanFile(f) && existsSync(join(root, f)));
-  return touched.find((f) => parseFrontmatter(readText(join(root, f), "")).data.branch === branch) || null;
+  const naming = touched.find((f) => f !== named && parseFrontmatter(readText(join(root, f), "")).data.branch === branch) || null;
+  if (existsSync(join(root, named))) {
+    // A branch name reused after its old plan was resolved: a live plan that names the branch wins.
+    const resolved = RESOLVED_STATUSES.includes(planStatus(readText(join(root, named), "")));
+    return resolved && naming && !RESOLVED_STATUSES.includes(planStatus(readText(join(root, naming), ""))) ? naming : named;
+  }
+  return naming;
 }
+
+const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
 function lines(s) {
   return s ? s.split("\n").map((l) => l.trim()).filter(Boolean) : [];
@@ -61,14 +67,18 @@ export function changedFiles(root) {
       if (r.ok) { base = r.out; break; }
     }
   }
-  if (base) for (const f of lines(git(["diff", "--name-only", `${base}...HEAD`], root, { allowFail: true }).out)) files.add(f);
+  // --no-renames: a moved file counts at its old path too, so pages covering the old path notice.
+  // -z everywhere: git would otherwise quote paths with spaces or accents ("src/caf\303\251.mjs").
+  if (base) for (const f of git(["diff", "--name-only", "--no-renames", "-z", `${base}...HEAD`], root, { allowFail: true }).raw.split("\0")) if (f) files.add(f);
   if (hasCommits(root)) {
     // raw, not out: trimming would eat the leading space of " M path" and shift the path by one character.
-    const st = git(["status", "--porcelain", "-uall"], root, { allowFail: true }).raw;
-    for (const l of st.split("\n")) {
-      if (!l.trim()) continue;
-      const path = l.slice(3).split(" -> ").pop().replace(/^"|"$/g, "");
-      files.add(path);
+    // With -z a rename is "R  new\0old\0": both paths count.
+    const fields = git(["status", "--porcelain", "-z", "-uall"], root, { allowFail: true }).raw.split("\0");
+    for (let i = 0; i < fields.length; i++) {
+      const entry = fields[i];
+      if (entry.length < 4) continue;
+      files.add(entry.slice(3));
+      if (/[RC]/.test(entry.slice(0, 2)) && fields[i + 1]) files.add(fields[++i]);
     }
   }
   return { branch, base, files: [...files].sort() };
@@ -164,60 +174,117 @@ function statusProblems(root, base, plans) {
 
 export function docsCheck(root, manifest, changes = changedFiles(root)) {
   const details = [];
-  let failed = false;
-  const { branch, files } = changes;
-  const entries = DOC_ENTRIES;
-  const where = entries.join(", ");
-
+  const problems = [];
+  const { branch, base, files } = changes;
   const code = codeChanges(files).filter((f) => !isTestPath(f));   // test-only changes don't need doc updates
-  const docs = files.filter((f) => entries.some((d) => under(f, d)));
-  if (code.length && !docs.length) {
-    const plan = branch ? findPlan(root, branch, files) : null;
-    const fm = plan ? parseFrontmatter(readText(join(root, plan), "")).data : {};
-    if (fm.docs === "not-affected") {
-      details.push(`code changed, docs marked not-affected in ${plan}`);
-    } else {
-      failed = true;
-      details.push(`code changed (${code.length} file${code.length > 1 ? "s" : ""}, e.g. ${code[0]}) but nothing in ${where}. Update the docs, or set "docs: not-affected" in the plan.`);
-    }
+  const pages = docPages(root);
+  const coverage = coverageOf(root, pages);
+  const kinds = pageChanges(root, changes);
+
+  if (code.length && !branch) {
+    details.push("detached HEAD: the plan's \"## Wiki\" section and page coverage are checked on branches (CI sets GOURD_BRANCH)");
   } else if (code.length) {
-    details.push(`code and docs both changed (${docs.length} doc file${docs.length > 1 ? "s" : ""})`);
+    const plan = branch && !MAIN_BRANCHES.includes(branch) ? findPlan(root, branch, files) : null;
+    let keeps = new Map();
+    const before = problems.length;
+    if (!plan) {
+      problems.push(`code changed but the branch has no plan; its "## Wiki" section says which wiki and architecture pages change (gourd-plan).`);
+    } else if (resolvedOnBase(root, base, plan)) {
+      details.push(`${plan} is resolved on the base branch, so its "## Wiki" section isn't checked again. New work needs a new plan (gourd-plan).`);
+    } else {
+      const { body } = parseFrontmatter(readText(join(root, plan), ""));
+      const section = wikiSection(body);
+      if (!section.found) {
+        problems.push(`${plan} has no "## Wiki" section. List the pages this change creates, updates, removes or keeps, or "- none: <why>" (.gourd/templates/plan.md).`);
+      } else {
+        problems.push(...section.problems.map((p) => `${plan}: ${p}`));
+        problems.push(...sectionProblems(root, plan, section.entries, kinds));
+        for (const e of section.entries) if (e.verb === "keep" && e.note) keeps.set(e.path, e.note);
+      }
+    }
+
+    // The tripwire: a page that covers changed code changes too, or the plan says why it is still true.
+    const tripped = new Map(), kept = new Set();
+    for (const f of code) for (const page of coveringPages(coverage, f)) {
+      if (kinds.has(page)) continue;
+      if (keeps.has(page)) { if (!kept.has(page)) details.push(`${page} kept: ${keeps.get(page)}`); kept.add(page); continue; }
+      if (!tripped.has(page)) tripped.set(page, []);
+      tripped.get(page).push(f);
+    }
+    for (const [page, hit] of tripped) {
+      const more = hit.length > 1 ? ` (and ${hit.length - 1} more file${hit.length > 2 ? "s" : ""})` : "";
+      problems.push(`${page} covers ${hit[0]}, which changed${more}. Update the page and list it as "update", or add "keep \`${page}\`: <why it is still true>" to ${plan || "the plan"}'s "## Wiki" section.`);
+    }
+    // The fixes above are edits to the plan. Once it is resolved on disk the agent guard refuses them.
+    if (plan && problems.length > before && RESOLVED_STATUSES.includes(planStatus(readText(join(root, plan), "")))) {
+      problems.push(`${plan} is ${planStatus(readText(join(root, plan), ""))}, so agents can't edit it. Ask the person to set "status: created" again, fix the "## Wiki" section, then mark it implemented.`);
+    }
+    const uncovered = code.filter((f) => !coveringPages(coverage, f).length);
+    if (uncovered.length) details.push(`${uncovered.length} changed code file${uncovered.length > 1 ? "s" : ""} no page covers (e.g. ${uncovered[0]}); gourd docs-audit lists them all`);
   }
+
+  // Coverage that points at nothing fails on any page, touched or not.
+  problems.push(...coverage.filter((c) => c.problem).map((c) => c.problem));
+  problems.push(...deadCovers(coverage, projectFiles(root)));
 
   // Lint the docs this branch touched. Pages nobody changed are left alone, so a
   // project that adopted gourd isn't failed for how its old docs were written.
-  for (const rel of files.filter((f) => f.endsWith(".md") && existsSync(join(root, f)) && under(f, LAYOUT.docs_root))) {
-    const text = readText(join(root, rel), "");
-    const isCurrentState = LAYOUT.current_state.some((d) => under(rel, d));
-    let fence = null, fenceStart = 0, firstLine = null;
-    text.split("\n").forEach((line, i) => {
-      const t = line.trim();
-      if (t.startsWith("```")) {
-        if (fence === null) { fence = t.slice(3).trim(); fenceStart = i + 1; firstLine = null; }
-        else {
-          if (fence === "mermaid" && !MERMAID_START.test(firstLine || "")) {
-            failed = true;
-            details.push(`${rel}:${fenceStart}: mermaid block does not start with a diagram type (flowchart, sequenceDiagram, ...)`);
-          }
-          fence = null;
-        }
-        return;
-      }
-      if (fence !== null) { if (firstLine === null && t) firstLine = t; return; }
-      if (isCurrentState) {
-        const m = HISTORY.exec(line);
-        if (m && !line.includes("gourd:allow-history")) {
-          failed = true;
-          details.push(`${rel}:${i + 1}: "${m[0]}" reads as history. Wiki and architecture docs describe the present; put the why in an ADR.`);
-        }
-      }
-    });
-    if (fence !== null) { failed = true; details.push(`${rel}:${fenceStart}: unclosed code fence`); }
+  const touched = files.filter((f) => f.endsWith(".md") && existsSync(join(root, f)) && under(f, LAYOUT.docs_root));
+  for (const rel of touched) problems.push(...lintPage(root, rel));
+  // A page the branch removes takes its inbound links with it, on pages it didn't touch too.
+  const gone = [...kinds].filter(([, k]) => k === "deleted").map(([p]) => p);
+  if (gone.length) {
+    for (const rel of pages.filter((p) => !touched.includes(p))) {
+      for (const l of pageLinks(root, rel)) if (gone.includes(l.target)) problems.push(`${rel}:${l.line}: link to ${l.target} points at nothing`);
+    }
+  }
+  const added = touched.filter((f) => isWikiPage(f) && f !== WIKI_INDEX && kinds.get(f) === "added");
+  if (added.length) {
+    const reach = reachableWiki(root);
+    if (reach === null) problems.push(MISSING_INDEX);
+    else for (const rel of added) if (!reach.has(rel)) problems.push(unreachable(rel));
   }
 
-  if (!failed && !details.length) details.push("docs are consistent");
-  return { name: "docs", status: failed ? "fail" : "pass", details };
+  if (!problems.length && !details.length) details.push("docs are consistent");
+  return { name: "docs", status: problems.length ? "fail" : "pass", details: [...problems, ...details] };
 }
 
-const MERMAID_START = /^(flowchart|graph|sequenceDiagram|classDiagram|stateDiagram(-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4Context|C4Container|C4Component|sankey-beta|xychart-beta|block-beta|architecture-beta)\b/;
-const HISTORY = /\b(previously|we used to|used to be|no longer|was changed to|was replaced by|originally|formerly|in the past|until recently)\b/i;
+// A plan already resolved on the base is locked history; its section isn't checked again.
+function resolvedOnBase(root, base, plan) {
+  if (!base) return false;
+  const shown = git(["show", `${base}:${plan}`], root, { allowFail: true });
+  return shown.ok && RESOLVED_STATUSES.includes(planStatus(shown.raw));
+}
+
+// The section against what the branch did: each entry happened, and every page the branch
+// changed is listed. A folder entry (create or remove) stands for every page under it.
+function sectionProblems(root, plan, entries, kinds) {
+  const problems = [];
+  const inFolder = (page, folder) => page.startsWith(folder);
+  const isNone = entries.some((e) => e.verb === "none");
+  const want = { create: ["added", "add"], update: ["changed", "change"], remove: ["deleted", "delete"] };
+  for (const e of entries) {
+    if (!want[e.verb] || !e.path) continue;
+    const [kind, word] = want[e.verb];
+    const looksLikeFolder = !e.path.endsWith("/") && !e.path.endsWith(".md") && ([...kinds.keys()].some((p) => p.startsWith(`${e.path}/`)) || isDir(join(root, e.path)));
+    if (looksLikeFolder) {
+      problems.push(`${plan}: \`${e.path}\` is a folder: write it as \`${e.path}/\`.`);
+    } else if (e.path.endsWith("/")) {
+      const under = [...kinds].filter(([p]) => inFolder(p, e.path));
+      if (!under.some(([, k]) => k === kind) || under.some(([, k]) => k !== kind)) problems.push(`${plan} lists ${e.verb} \`${e.path}\` but the branch doesn't ${word} the pages under it.`);
+    } else if (kinds.get(e.path) !== kind) {
+      problems.push(`${plan} lists ${e.verb} \`${e.path}\` but the branch doesn't ${word} it.`);
+    }
+  }
+  for (const e of entries) {
+    if (e.verb === "keep" && e.path && !e.path.endsWith("/") && !existsSync(join(root, e.path))) problems.push(`${plan}: keep \`${e.path}\`: there is no such page.`);
+  }
+  for (const [page] of kinds) {
+    const listed = entries.some((e) => want[e.verb] && e.path && (e.path === page || (e.path.endsWith("/") && inFolder(page, e.path))));
+    if (listed) continue;
+    problems.push(isNone
+      ? `${plan} says "none" but the branch changes ${page}. List it: "update \`${page}\`: <what changed>" (or create/remove).`
+      : `${page} changed on this branch but isn't in the plan's "## Wiki" section. Add "update \`${page}\`: <what changed>" (or create/remove) to ${plan}.`);
+  }
+  return problems;
+}

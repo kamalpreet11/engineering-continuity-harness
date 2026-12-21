@@ -1,11 +1,21 @@
-# <Task a reader wants to do>
+---
+# The code this page explains. When it changes, gourd verify asks for this page too.
+covers:
+  - src/<feature>/**
+---
 
-One sentence on when you need this page.
+# <A feature, service or part of the project>
 
-## Steps
+What it is and what it's for, in two or three sentences.
 
-1. Imperative step with the exact command or click path.
+## How it works
 
-## When it goes wrong
+The moving parts, in the order a reader meets them: where data comes from, what happens to it, where it ends up. Name the files and commands a reader will look for.
 
-- **Symptom.** Cause and fix.
+## Using it
+
+How to run, build, configure or call it, with the exact commands. Leave this out if there's nothing to do.
+
+## Design
+
+Link the architecture page for the strict design behind it, if there is one: [<part>](../architecture/<part>.md).
