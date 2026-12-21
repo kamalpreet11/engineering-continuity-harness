@@ -53,7 +53,7 @@ tests: not-affected
 tests_reason: Moves instructions, docs and hooks to Bittergourd's layout; no behaviour changes.
 ```
 
-In the plan, list every file you read with its verdict and destination, every conflict, every check a hook runs and where it goes, and any secrets you found.
+In the plan, list every file you read with its verdict and destination, every conflict, every check a hook runs and where it goes, and any secrets you found. Its `## Wiki` section lists the pages the move creates under `docs/wiki/` and `docs/architecture/`. A folder that arrives whole can be one line: `` - create `docs/architecture/`: moved from docs/concepts. ``
 
 Then ask the owner everything in one message, in plain words, and wait for the answers before moving anything:
 
@@ -82,6 +82,8 @@ Then:
 
 - Search the whole repo for every old path you moved (code comments, READMEs, CI, scripts, settings) and fix the links. Set `plansDirectory` in `.claude/settings.json` to `docs/plans`, or remove it.
 - If the project has no architecture doc, write `docs/architecture/overview.md` from what you read and the code, with the **gourd-docs** skill. Wiki and architecture pages describe the present: move any history into an ADR.
+- If the project has wiki pages but no `docs/wiki/README.md`, write one that introduces the project and links every page.
+- Tell the owner that a wiki audit (the audit in **gourd-docs**) is the next step once adoption is finished: it finds what the wiki is missing or gets wrong, and gives each page its `covers`.
 - Add an ADR, numbered after the existing ones, recording that the project adopted Bittergourd and the conflicts the owner decided.
 
 ## 5. Hooks and commands

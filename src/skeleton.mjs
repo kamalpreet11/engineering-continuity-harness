@@ -31,7 +31,7 @@ Every change follows the same loop: a branch, a plan, tests first, then code, th
 - Check your machine: \`.gourd/bin/gourd doctor\`
 - Check the project: \`.gourd/bin/gourd verify\`
 
-Guides for people are in [docs/wiki](docs/wiki/getting-started.md). The current design is in [docs/architecture](docs/architecture/overview.md), and the reasons behind it are in [docs/adr](docs/adr/).
+The [wiki](docs/wiki/README.md) explains the project for people. The current design is in [docs/architecture](docs/architecture/overview.md), and the reasons behind it are in [docs/adr](docs/adr/).
 `;
 }
 
@@ -103,6 +103,22 @@ export function architecture(m) {
   return `# Architecture overview
 
 ${m.project.name} has no code yet. The first task that adds code describes the system here: its parts, how they connect, and a Mermaid diagram. The decisions behind it go in \`docs/adr/\`.
+`;
+}
+
+export function wikiIndex(m) {
+  return `# ${m.project.name} wiki
+
+This wiki explains ${m.project.name} as it is today: what it does, how each part works, and how to build, run and change it. Read it top to bottom to understand the project. Where a part has a strict design, its page links to the [architecture](../architecture/overview.md).
+
+## Working on the project
+
+- [Getting started](getting-started.md): set up a clone and check it.
+- [Running tests](running-tests.md): what \`gourd verify\` runs and when.
+
+## Design
+
+- [Architecture overview](../architecture/overview.md): the parts of the system and how they connect.
 `;
 }
 

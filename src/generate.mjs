@@ -115,6 +115,7 @@ export function generate(root, manifest, { hooks = false, log = () => {} } = {})
     once("docs/adr/0001-record-architecture-decisions.md", t.adr0001());
     once("docs/adr/0002-engineering-process.md", t.adr0002(manifest));
     once("docs/architecture/overview.md", t.architecture(manifest));
+    once("docs/wiki/README.md", t.wikiIndex(manifest));
     once("docs/wiki/getting-started.md", t.wikiGettingStarted(manifest));
     once("docs/wiki/running-tests.md", t.wikiRunningTests(manifest));
   }

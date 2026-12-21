@@ -107,6 +107,8 @@ From v0.3.1, every plan in `docs/plans/` needs a status, and `verify` names each
 
 `.gourd/bin/gourd plan-check` shows what is still missing. Plans that already have a resolved status are left as they are, even if they predate the acceptance-criteria boxes. When `verify` passes, commit (`chore: upgrade bittergourd`), push and merge.
 
+From v0.4.0, a plan for live work needs a `## Wiki` section in place of "Docs affected", and the `docs:` frontmatter key is ignored. Wiki pages can list the code they explain under `covers:`, and `docs/wiki/README.md` is the wiki's front page; create it if the project has none. Run `.gourd/bin/gourd docs-audit` to see where the wiki stands, and ask the agent for a wiki audit (gourd-docs) to repair it.
+
 ## How a task runs
 
 ```mermaid
@@ -121,10 +123,10 @@ flowchart LR
 ```
 
 1. **Branch.** Nothing happens on `main`. The hooks block commits and pushes there, and in Claude Code even edits.
-2. **Plan.** `docs/plans/<slug>.md`, named after the branch, with acceptance criteria and a test list. It starts as `status: created` and ends as `implemented`, `superseded` or `rejected`.
+2. **Plan.** `docs/plans/<slug>.md`, named after the branch, with acceptance criteria, a test list and a `## Wiki` section naming the pages the change touches. It starts as `status: created` and ends as `implemented`, `superseded` or `rejected`.
 3. **Tests first.** For every code change, UI or not. The agent runs them and watches them fail for the right reason.
 4. **Green.** `gourd verify` runs your build and tests, then every gate.
-5. **Docs.** The wiki and architecture pages describe the system as it is now, and go through the [humanizer](https://github.com/blader/humanizer) skill so people can read them. Significant decisions get an ADR.
+5. **Docs.** The wiki explains the whole project as it is now, starting at `docs/wiki/README.md`, and the architecture pages state each design. The pages in the plan's `## Wiki` section are brought up to date, and go through the [humanizer](https://github.com/blader/humanizer) skill so people can read them. Significant decisions get an ADR.
 6. **You commit.** The agent ticks off each acceptance criterion, marks the plan `implemented`, suggests a Conventional Commit message and stops there.
 7. **Land.** Rebase onto `main`, open a PR, wait for the checks, merge with Rebase and merge.
 
@@ -140,7 +142,9 @@ flowchart LR
 | A pull request lands only when its plan is resolved | `gourd verify --land`, which CI runs |
 | A resolved plan is never edited again | `gourd verify` (against `main`); the agent hook blocks the edit |
 | Code changes come with test changes | `gourd verify`, unless the plan explains why no test can show it |
-| Code changes come with doc changes | `gourd verify`, unless the plan says the docs aren't affected |
+| Code changes update the wiki pages the plan names, and every page it changes is named | `gourd verify`, against the plan's `## Wiki` section |
+| A page whose `covers` match changed code is updated, or the plan says why it is still true | `gourd verify` |
+| Every `covers` pattern matches a file; changed pages have working links and are reachable from the wiki's front page | `gourd verify`; `gourd docs-audit` checks every page |
 | Wiki and architecture stay in the present tense; Mermaid is valid | `gourd verify` |
 | Your build and tests pass | `gourd verify`, using the commands in `.gourd/manifest.yaml` |
 | Every agent is wired up | `gourd verify` |
@@ -183,6 +187,7 @@ Wiki and architecture pages are for people, so `gourd-docs` runs every page it t
 | Command | What it does |
 | --- | --- |
 | `.gourd/bin/gourd verify` | Your build and tests, then every gate. `--land` also needs the branch's plan resolved |
+| `.gourd/bin/gourd docs-audit` | The whole wiki and architecture: links, pages the front page can't reach, dead `covers`, history phrasing; lists code no page covers |
 | `.gourd/bin/gourd doctor` | Tools on this machine, wiring in this repo, humanizer updates |
 | `.gourd/bin/gourd sync` | Re-apply the agent wiring and hooks (once per fresh clone) |
 | `.gourd/bin/gourd upgrade` | The setup questions again with your answers selected, then refresh the harness |
@@ -225,4 +230,4 @@ Bittergourd has no npm dependencies and needs Node 18+ with npx, and git. Setup 
 
 ## Status
 
-v0.3.1. The loop, the gates, plan statuses, the four agent adapters and adopting existing projects are built and covered by the simulation. Next up is a real agent running a task end to end in a fresh project; the plan is in the [build spec](docs/bittergourd-build-spec.md), and the reasoning is in [docs/adr](docs/adr/).
+v0.4.0. The loop, the gates, plan statuses, the wiki gate and audit, the four agent adapters and adopting existing projects are built and covered by the simulation. Next up is a real agent running a task end to end in a fresh project; the plan is in the [build spec](docs/bittergourd-build-spec.md), and the reasoning is in [docs/adr](docs/adr/).

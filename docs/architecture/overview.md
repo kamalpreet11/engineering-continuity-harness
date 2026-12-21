@@ -24,11 +24,12 @@ flowchart LR
 | Manifest | Normalizes answers; validates them; reads and writes `.gourd/manifest.yaml`; drops settings older versions wrote; holds `adoption: pending` while an existing project moves over; `LAYOUT` names the folders every project uses | `catalog/core/bin/lib/manifest.mjs` |
 | Generator | Copies the process skills (plus `gourd-adopt` while an adoption is pending), guides and templates; writes starting docs once for a new project; removes anything an older version left in `.gourd/` | `src/generate.mjs`, `src/skeleton.mjs` |
 | Sync | Managed blocks in AGENTS.md and the docs folder's AGENTS.md, per-agent adapters and skill links, the skills index, `core.hooksPath` (left alone while an adoption is pending) | `catalog/core/bin/lib/sync.mjs` |
-| Gates | Plan, tests changed with code, docs freshness and lint of changed docs, wiring. Code is any changed file outside docs, the harness, agent folders, CI config and prose | `catalog/core/bin/lib/checks.mjs` |
-| Plan lifecycle | A plan's `status` (`created`, `implemented`, `superseded`, `rejected`) and what each needs: ticked acceptance criteria, `superseded_by`, `rejected_reason`. Every plan in the folder needs a valid status; the plans a branch touches, plus its own, also need what their status needs; `--land` needs the branch's plan resolved; a plan resolved on the base is locked, and the agent guard refuses edits to a resolved plan on disk | `catalog/core/bin/lib/plans.mjs` |
+| Gates | Plan, tests changed with code, docs, wiring. The docs gate holds a code change to its plan's `## Wiki` section (both ways) and to the pages whose `covers` match the changed code, fails dead `covers` on any page, and lints the docs the branch changed. Code is any changed file outside docs, the harness, agent folders, CI config and prose; a renamed file counts at both paths | `catalog/core/bin/lib/checks.mjs` |
+| Wiki | The wiki and architecture pages as a whole: listing them, the files git sees, how a branch changed each page, `covers`, links and reachability from `docs/wiki/README.md`, page lint, and `gourd docs-audit` | `catalog/core/bin/lib/wiki.mjs`, `catalog/core/bin/lib/glob.mjs` |
+| Plan lifecycle | A plan's `status` (`created`, `implemented`, `superseded`, `rejected`) and what each needs: ticked acceptance criteria, `superseded_by`, `rejected_reason`. Every plan in the folder needs a valid status; `wikiSection` parses a plan's `## Wiki` section; the plans a branch touches, plus its own, also need what their status needs; `--land` needs the branch's plan resolved; a plan resolved on the base is locked, and the agent guard refuses edits to a resolved plan on disk | `catalog/core/bin/lib/plans.mjs` |
 | Adoption | Lists what an existing project still has in the old layout (hook folders and tools, plans and decisions elsewhere, other docs folders, instructions outside AGENTS.md, missing build and test commands); `gourd adopt status` and `finish` | `catalog/core/bin/lib/adopt.mjs` |
 | Outside skills | Install humanizer with the pinned skills CLI, check it in `verify`, report upstream updates in `doctor`, restore it in `sync` | `catalog/core/bin/lib/external.mjs`, `catalog/external-skills.yaml` |
-| `gourd` CLI | verify (`--land`), plan-check, tests-check, docs-check, doctor, sync, remote, adopt, guard, hook; forwards upgrade to the package | `catalog/core/bin/gourd.mjs` |
+| `gourd` CLI | verify (`--land`), plan-check, tests-check, docs-check, docs-audit, doctor, sync, remote, adopt, guard, hook; forwards upgrade to the package | `catalog/core/bin/gourd.mjs` |
 
 ## Ownership of generated files
 
@@ -48,5 +49,6 @@ flowchart LR
 - [0008. Bittergourd covers the AI SDLC only](../adr/0008-ai-sdlc-only.md)
 - [0010. Adoption moves the project fully to Bittergourd, led by the agent](../adr/0010-adoption-moves-the-project-to-bittergourd.md)
 - [0012. Every plan has a status, and implemented means every criterion is ticked](../adr/0012-every-plan-has-a-status.md)
+- [0013. The wiki is the project's atlas, held to the plan and to the code it covers](../adr/0013-wiki-is-the-atlas.md)
 
 ADRs 0003, 0004, 0005, 0009 and 0011 are superseded and kept for the record.

@@ -1,6 +1,12 @@
-# <Component or flow>
+---
+# The code this design describes. When it changes, gourd verify asks for this page too.
+covers:
+  - src/<part>/**
+---
 
-What this part of the system does, in two or three sentences.
+# <One problem or subsystem>
+
+The problem this design solves and how, in two or three sentences. One problem per page; the wiki gives the overview and links here.
 
 ```mermaid
 flowchart LR

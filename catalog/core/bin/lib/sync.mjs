@@ -37,6 +37,7 @@ function docsBlock() {
   return [
     `Rules for everything under ${LAYOUT.docs_root}/:`,
     `- Current-state docs (${LAYOUT.current_state.join(", ")}) are read by people. Write and update them with the gourd-docs skill.`,
+    "- The wiki explains the whole project as it is today, starting at docs/wiki/README.md; architecture pages state one design each. Every plan's \"## Wiki\" section lists the pages its change touches.",
     `- Before handing back, run the humanizer skill (${SHARED_DIR}/humanizer/SKILL.md) over every current-state page you wrote or changed, and over README files. Keep every fact, command and path; change only how it reads.`,
     "- ADRs and plans follow .gourd/guides/writing.md; run humanizer on them too when they will be shared outside the team.",
   ].join("\n");
